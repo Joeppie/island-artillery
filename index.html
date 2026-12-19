@@ -57658,6 +57658,13 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     } else if (type === 'panic') {
       effectTone(520, now, 0.18, 'sawtooth', 0.05, 760);
       effectTone(700, now + 0.12, 0.12, 'sawtooth', 0.035, 480);
+    } else if (type === 'creak') {
+      effectTone(170, now, 0.55, 'sawtooth', 0.045, 65);
+      effectTone(240, now + 0.08, 0.4, 'triangle', 0.025, 110);
+      effectNoise(now, 0.3, 0.035, 850);
+    } else if (type === 'crush') {
+      effectNoise(now, 0.18, 0.12, 480);
+      effectTone(95, now, 0.22, 'square', 0.07, 45);
     } else if (type === 'victory') {
       const victoryNotes = [523.25, 659.25, 783.99, 1046.5];
       victoryNotes.forEach((frequency, index) => {
@@ -57984,6 +57991,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       tank.z = nextZ;
       updateTankPosition(tank);
       crushFlowersAt(tank);
+      crushEntitiesAt(tank);
       if (isPlayer) {
         rotationInput.value = String(Math.round(tank.heading));
         rotationInput.setAttribute('value', rotationInput.value);
@@ -58219,7 +58227,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function panicEntity(entity, point) {
-    if (!entity.animal || entity.dead) return;
+    if (!entity.animal || entity.dead || entity.crushed) return;
     const wasPanicking = entity.panicTimer > 0;
     entity.panicTimer = 4;
     if (entity.type === 'sheep' && !wasPanicking) playSoundEffect('panic');
@@ -58230,7 +58238,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function igniteEntity(entity) {
-    if (!entity.flammable || entity.dead) return;
+    if (!entity.flammable || entity.dead || entity.crushed) return;
     entity.burning = true;
     entity.burnTimer = 6;
     entity.state = 'burning';
@@ -58240,7 +58248,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function destroyEntity(entity) {
-    if (entity.dead) return;
+    if (entity.dead || entity.crushed) return;
     entity.dead = true;
     entity.state = 'dead';
     entity.group.visible = false;
@@ -58258,7 +58266,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function damageEntity(entity, amount, playerCaused, direct, point) {
-    if (entity.dead || entity.decorative || amount <= 0) return;
+    if (entity.dead || entity.crushed || entity.decorative || amount <= 0) return;
     if (playerCaused) {
       score -= CIVILIAN_PENALTY;
       civilianHits += 1;
@@ -58282,8 +58290,109 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
   }
 
+  function startEntityCrush(entity, tank) {
+    if (entity.dead || entity.crushed || entity.decorative) return false;
+    if (!['tree', 'house', 'bush', 'cow', 'sheep'].includes(entity.type)) return false;
+    const playerCaused = tank === player;
+    if (playerCaused) {
+      score -= CIVILIAN_PENALTY;
+      civilianHits += 1;
+      updateScoreDisplay();
+    }
+    const heading = THREE.MathUtils.degToRad(tank.heading);
+    entity.crushed = true;
+    entity.state = 'crushing';
+    entity.crushProgress = 0;
+    entity.crushDuration = entity.type === 'tree' ? 0.9 : entity.type === 'house' ? 0.55 : entity.type === 'bush' ? 0.35 : 0.3;
+    entity.crushBaseQuaternion = entity.group.quaternion.clone();
+    entity.crushBaseScale = entity.group.scale.clone();
+    entity.crushAxis = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading)).normalize();
+    entity.crushQuaternion = new THREE.Quaternion();
+    entity.panicTimer = 0;
+    entity.burning = false;
+    entity.burnTimer = 0;
+    entity.group.visible = true;
+    if (entity.fire) entity.fire.visible = false;
+    if (entity.smoke) entity.smoke.visible = false;
+    if (playerCaused) {
+      playSoundEffect(entity.type === 'tree' ? 'creak' : 'crush');
+      setStatus(`${entity.type} crushed. Score penalty applied.`);
+    }
+    return true;
+  }
+
+  function updateEntityCrush(entity, dt) {
+    entity.crushProgress = Math.min(1, entity.crushProgress + dt / entity.crushDuration);
+    const progress = entity.crushProgress;
+    const eased = progress * progress * (3 - 2 * progress);
+    const baseScale = entity.crushBaseScale;
+    if (entity.type === 'tree') {
+      const fall = Math.min(1, progress / 0.72) * Math.PI / 2;
+      entity.crushQuaternion.setFromAxisAngle(entity.crushAxis, fall);
+      entity.group.quaternion.copy(entity.crushBaseQuaternion).premultiply(entity.crushQuaternion);
+      const flatten = Math.max(0, (progress - 0.72) / 0.28);
+      entity.group.scale.set(
+        baseScale.x * (1 + flatten * 0.2),
+        baseScale.y * (1 - flatten * 0.75),
+        baseScale.z * (1 + flatten * 0.2),
+      );
+    } else {
+      entity.group.quaternion.copy(entity.crushBaseQuaternion);
+      entity.group.scale.set(
+        baseScale.x * (1 + eased * 0.35),
+        baseScale.y * (1 - eased * 0.88),
+        baseScale.z * (1 + eased * 0.35),
+      );
+      if (entity.animal) {
+        const parts = entity.group.userData[entity.type];
+        if (parts) {
+          parts.legs.forEach((leg, index) => {
+            leg.rotation.z = (index % 2 ? -1 : 1) * eased * 0.8;
+          });
+          parts.head.rotation.z = eased * 0.35;
+          parts.tail.rotation.y = eased * 0.5;
+        }
+      } else {
+        entity.group.rotation.z = Math.sin(progress * Math.PI) * 0.08;
+      }
+    }
+    entity.group.position.set(
+      entity.x,
+      terrain.getSurfaceHeight(entity.x, entity.z) + (entity.animal ? 0.02 : 0),
+      entity.z,
+    );
+    if (progress >= 1) {
+      entity.health = 0;
+      entity.dead = true;
+      entity.state = 'crushed';
+    }
+  }
+
+  function crushEntitiesAt(tank) {
+    if (phase === 'start' || phase === 'gameover' || tank.health <= 0 || tank.driveSpeed <= 0.04) return;
+    const heading = THREE.MathUtils.degToRad(tank.heading);
+    const cosine = Math.cos(heading);
+    const sine = Math.sin(heading);
+    for (const entity of entities) {
+      if (entity.dead || entity.crushed || entity.decorative) continue;
+      if (!['tree', 'house', 'bush', 'cow', 'sheep'].includes(entity.type)) continue;
+      const dx = entity.x - tank.x;
+      const dz = entity.z - tank.z;
+      const localX = dx * cosine - dz * sine;
+      const localZ = dx * sine + dz * cosine;
+      const padding = entity.radius * 0.35;
+      if (Math.abs(localX) <= 1.15 + padding && Math.abs(localZ) <= 0.82 + padding) {
+        startEntityCrush(entity, tank);
+      }
+    }
+  }
+
   function updateEntities(dt) {
     for (const entity of entities) {
+      if (entity.crushed) {
+        updateEntityCrush(entity, dt);
+        continue;
+      }
       if (entity.dead) continue;
       if (entity.burning) {
         entity.burnTimer -= dt;
@@ -58528,7 +58637,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
     }
     for (const entity of entities) {
-      if (entity.dead || entity.decorative) continue;
+      if (entity.dead || entity.crushed || entity.decorative) continue;
       const center = entity.group.position.clone().add(new THREE.Vector3(0, entity.centerHeight, 0));
       const distance = center.distanceTo(point);
       let damage = 0;
@@ -58583,7 +58692,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
       let entityHit = null;
       for (const entity of entities) {
-        if (entity.dead || entity.decorative) continue;
+        if (entity.dead || entity.crushed || entity.decorative) continue;
         const center = entity.group.position.clone().add(new THREE.Vector3(0, entity.centerHeight, 0));
         const hit = segmentSphereHit(previous, next.position, center, entity.radius);
         if (hit) {
@@ -59530,6 +59639,31 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
     });
 
+    test('Tank contact crushes trees, buildings, bushes, and animals', () => {
+      const oldPhase = phase;
+      const testX = WORLD_HALF - 1;
+      const testZ = WORLD_HALF - 1;
+      const testEntities = ['tree', 'house', 'bush', 'cow', 'sheep'].map((type) => addEntity(type, testX, testZ));
+      try {
+        phase = 'aim';
+        crushEntitiesAt({ x: testX, z: testZ, heading: 0, health: 100, driveSpeed: 1 });
+        for (const entity of testEntities) {
+          assert(entity.crushed && entity.state === 'crushing', `Expected ${entity.type} to start crushing`);
+          updateEntityCrush(entity, entity.crushDuration);
+          assert(entity.dead && entity.state === 'crushed', `Expected ${entity.type} to finish crushing`);
+          assert(entity.group.visible, `Expected ${entity.type} remains to stay visible`);
+          assert(entity.group.scale.y < 0.3, `Expected ${entity.type} to be flattened`);
+        }
+      } finally {
+        phase = oldPhase;
+        for (const entity of testEntities) {
+          scene.remove(entity.group);
+          if (entity.rubble) scene.remove(entity.rubble);
+        }
+        entities = entities.filter((entity) => !testEntities.includes(entity));
+      }
+    });
+
     test('River and lake outlet flow downhill across the team axis', () => {
       assert(riverLevels.length === riverSegments + 1, 'Expected river water levels');
       assert(lakeOutletLevels.length === riverSegments + 1, 'Expected lake outlet water levels');
@@ -59839,7 +59973,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     })),
     hitEntity: (index, amount = 50, playerCaused = true) => {
       const entity = entities[index];
-      if (!entity || entity.dead) return false;
+      if (!entity || entity.dead || entity.crushed || entity.decorative) return false;
       damageEntity(entity, amount, playerCaused, true, entity.group.position.clone());
       return true;
     },

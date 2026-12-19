@@ -33,6 +33,7 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 - Added tank wheel hubs, side armor, headlights, exhaust pipes, turret markings, and antenna details while preserving the existing hitboxes.
 - Reused house window assemblies and improved houses with roof trim, porches, and window boxes. Improved farm fields with planted rows, furrows, side fencing, and a water trough.
 - Added destructible boulders along river and lake-outlet channels, plus decorative shells on dry coastal beaches that do not affect shots or scoring.
+- Added tank-contact cartoon crushing for trees, houses, bushes, cows, and sheep. Trees creak and fall before flattening; houses, bushes, and animals compress into visible remains until Reset. Player-caused contact applies the civilian score penalty.
 
 ## Publish scope
 

@@ -46,6 +46,10 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 - Added visible procedural WRECK markers and stronger tilt with a drooped turret while preserving original tank colors.
 - Reduced phone smoke workload with capped driving and explosion particles, fewer wreck puffs, and throttled wreck-smoke updates.
 
+- Added campaign and Freemode setup, water and carrier targeting, terrain-aligned impact crosshairs, and neutral turret restoration when aiming ends.
+- Improved campaign balance and close-range firing, three-hit plane and flak combat, and tank and soldier turret repair.
+- Added falling trees, wandering and dazed blackened animals, crushable blackened animals, and timed leaf-float recovery to normal shape.
+
 ## Publish scope
 
 The publish folder contains only the game, this documentation, the third-party notice, and `.nojekyll`. Local paths, preview addresses, personal email addresses, credentials, screenshots, logs, and machine-specific details are excluded.

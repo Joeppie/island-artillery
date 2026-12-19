@@ -1477,8 +1477,9 @@
           <button id="fire-button" class="fire-button" type="button">
             <span id="fire-button-label">Hold to aim</span>
           </button>
+          <button id="tank-repair" class="button soldier-action" type="button" hidden>Repair tank</button>
           <button id="soldier-action" class="button soldier-action" type="button" hidden>Repair</button>
-          <p class="control-hint">Click or tap ground to drive. Click the shared airfield to drive into its capture ring. Click a carrier or flak cannon to target it. Hold to aim; release to fire. The line shows your target, and the ground crosshair marks the predicted impact, including over water. Drag to orbit.</p>
+          <p class="control-hint">Click or tap ground to drive. Click the shared airfield to drive into its capture ring. Click a carrier, flak cannon, or harbor to target it. Hold to aim; release to fire. The line shows your target, and the ground crosshair marks the predicted impact, including over water. Drag to orbit. Use Repair tank while damaged and stationary.</p>
           <details class="advanced-controls" hidden>
             <summary>Movement and terrain</summary>
           <div class="movement-controls">
@@ -1539,8 +1540,9 @@
               <p>Tanks, carriers, flak cannons, planes, harbors, a capturable airfield, destructible terrain, water, wildlife, and procedural audio are included.</p>
               <p><strong>Airfield:</strong> One central airfield starts neutral. Hold the ring to capture it; the controlling team launches planes. It has 1000 HP, regenerates, and protects nearby terrain from craters.</p>
               <p><strong>Machine guns:</strong> Close-range tanks fire automatically at enemy tanks, planes, and military units. They fire 3 shots per second, deal at most 10 damage per second to tanks and military units, and need 30 shots to destroy a full-health plane.</p>
-              <p><strong>Naval and harbors:</strong> Carriers provide artillery; carrier and flak turrets are fragile. Harbors heal nearby friendly tanks.</p>
+              <p><strong>Naval and harbors:</strong> Carriers provide artillery; carrier and flak turrets are fragile. Harbors heal nearby friendly tanks and display target arrows.</p>
               <p><strong>Soldier recovery:</strong> After your tank is destroyed, walk the soldier to a friendly wreck, damaged tank, or airfield. Use the Repair button or R to repair. The soldier can also capture the airfield ring. Enemy tanks have a 20% chance to seek it. Civilian hits cost 10 points.</p>
+              <p><strong>Tank repair:</strong> Use the Repair tank button while your tank is damaged and stationary. Driving or aiming stops repair. Destroyed tanks still require soldier recovery.</p>
               <p><strong>Campaign and freemode:</strong> Campaign has four missions with escalating enemy pressure and new naval and air assets. Freemode is a separate setup step for choosing the roster size and features; those choices are locked when the match starts.</p>
             </div>
           </details>
@@ -54681,6 +54683,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   const angleOutput = document.querySelector('#angle-output');
   const fireButton = document.querySelector('#fire-button');
   const soldierActionButton = document.querySelector('#soldier-action');
+  const tankRepairButton = document.querySelector('#tank-repair');
   const fireButtonLabel = document.querySelector('#fire-button-label');
   const moveLeftButton = document.querySelector('#move-left');
   const moveRightButton = document.querySelector('#move-right');
@@ -54774,6 +54777,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   };
   const HARBOR_PASSIVE_HEAL = { player: 1.5, enemy: 0.75 };
   const HARBOR_CREW_REPAIR = { player: 4, enemy: 2 };
+  const TANK_REPAIR_RATE = 12;
 
   const GAME_CONFIG = {
     '1v1': { playerTanks: 1, enemyTanks: 1 },
@@ -54786,7 +54790,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     },
     {
       name: 'Rubicon', playerTanks: 5, enemyTanks: 5, enemyDamage: 1.1, enemyReload: 4.5, aiCooldown: 2.2,
-      features: { harbors: true, naval: false, airfield: true, planes: false, machineGuns: true },
+      features: { harbors: true, naval: false, airfield: true, planes: true, machineGuns: true },
     },
     {
       name: 'High Ground', playerTanks: 1, enemyTanks: 1, enemyDamage: 1.2, enemyReload: 4, aiCooldown: 1.8,
@@ -56821,6 +56825,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   let playerDeathSequence = null;
   let soldierRepairing = false;
   let soldierRepairKey = null;
+  let playerTankRepairing = false;
 
   function nearHarbor(x, z, margin = 0) {
     return harbors.some((harbor) => Math.hypot(x - harbor.x, z - harbor.z) < 3.2 + margin);
@@ -57746,6 +57751,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     playerDeathSequence = null;
     soldierRepairing = false;
     soldierRepairKey = null;
+    playerTankRepairing = false;
     driveMarker.visible = false;
   }
 
@@ -57788,6 +57794,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     driveMarker.visible = false;
     if (phase === 'charging') phase = 'aim';
     charging = false;
+    playerTankRepairing = false;
     cursorAimActive = false;
     charge = 0;
     trajectory.visible = false;
@@ -57920,6 +57927,55 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     if (target.kind === 'airfield') return `airfield:${airfields.indexOf(target.unit)}`;
     if (target.kind === 'flak') return `flak:${flakGuns.indexOf(target.unit)}`;
     return `tank:${allTanks.indexOf(target.tank)}`;
+  }
+
+  function updateTankRepairButton() {
+    if (!tankRepairButton) return;
+    const available = player.health > 0 && player.health < 100 && !playerSoldier
+      && phase !== 'start' && phase !== 'gameover' && phase !== 'dying';
+    tankRepairButton.hidden = !available;
+    tankRepairButton.disabled = charging;
+    tankRepairButton.textContent = playerTankRepairing ? `Repairing tank: ${Math.ceil(player.health)} HP` : 'Repair tank';
+  }
+
+  function stopTankRepair(message = '') {
+    if (!playerTankRepairing) return;
+    playerTankRepairing = false;
+    if (message) setStatus(message);
+    updateTankRepairButton();
+  }
+
+  function toggleTankRepair() {
+    if (!playerCanAct() || playerSoldier || player.health <= 0 || player.health >= 100) return;
+    if (charging) {
+      setStatus('Stop aiming before repairing your tank.');
+      return;
+    }
+    playerTankRepairing = !playerTankRepairing;
+    if (playerTankRepairing) {
+      driveTarget = null;
+      player.driveSpeed = 0;
+      driveMarker.visible = false;
+      setStatus('Repairing your tank. Stay still.');
+    } else {
+      setStatus('Tank repair stopped.');
+    }
+    updateTankRepairButton();
+  }
+
+  function updateTankRepair(dt) {
+    if (!playerTankRepairing) return;
+    if (!playerCanAct() || playerSoldier || player.health <= 0 || player.health >= 100 || charging || driveTarget || player.driveSpeed > 0.05) {
+      stopTankRepair('Tank repair stopped.');
+      return;
+    }
+    player.health = Math.min(100, player.health + TANK_REPAIR_RATE * dt);
+    updateHealthDisplay();
+    if (player.health >= 100) {
+      playerTankRepairing = false;
+      setStatus('Your tank is repaired.');
+    }
+    updateTankRepairButton();
   }
 
   function updateSoldierAction() {
@@ -58199,6 +58255,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       enemyHealthBar.style.width = `${clamp(enemy.health, 0, 100)}%`;
       mobileEnemyHealthBar.style.width = `${clamp(enemy.health, 0, 100)}%`;
     }
+    updateTankRepairButton();
   }
 
   function updateTeamDisplay() {
@@ -58311,6 +58368,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     updateMilitaryHUD();
     hud.classList.toggle('setup-hidden', modeSelect.value === 'freemode' && phase === 'start');
     updateSoldierAction();
+    updateTankRepairButton();
   }
 
   function makeWind() {
@@ -59064,6 +59122,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       setStatus(`Turret reloading: ${Math.ceil(player.reloadRemaining)}s remaining.`);
       return;
     }
+    stopTankRepair('Tank repair stopped.');
     if (!fromCursor) cursorAimActive = false;
     charging = true;
     phase = 'charging';
@@ -59099,6 +59158,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       setStatus('Choose a point on land to drive to.');
       return;
     }
+    stopTankRepair('Tank repair stopped.');
     driveTarget = { x, z };
     cursorAimActive = false;
     cursorMilitaryTarget = null;
@@ -59139,6 +59199,13 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     });
   }
 
+  function combatTargetFor(tank) {
+    const opponent = nearestOpponent(tank);
+    if (opponent) return opponent;
+    if (!featureFlags.harbors) return null;
+    return harbors.find((harbor) => harbor.team === opposingTeam(tank.team) && !harbor.disabled) || null;
+  }
+
   function setTankDriveTarget(tank, point) {
     const x = clamp(point.x, -WORLD_HALF + 1, WORLD_HALF - 1);
     const z = clamp(point.z, -WORLD_HALF + 1, WORLD_HALF - 1);
@@ -59163,7 +59230,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   function planTankMovement(tank) {
     if (phase === 'gameover' || tank.health <= 0) return;
-    const airfieldTarget = airfieldMovementObjective(tank);
+    const target = combatTargetFor(tank);
+    const airfieldTarget = target ? null : airfieldMovementObjective(tank);
     if (airfieldTarget) {
       for (let attempt = 0; attempt < 6; attempt += 1) {
         const angle = random() * Math.PI * 2;
@@ -59175,7 +59243,6 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         if (setTankDriveTarget(tank, point)) return;
       }
     }
-    const target = nearestOpponent(tank);
     if (!target) return;
     const dx = target.x - tank.x;
     const dz = target.z - tank.z;
@@ -60570,7 +60637,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         planTankMovement(tank);
         ai.moveCooldown = 2 + random() * 3;
       }
-      const target = nearestOpponent(tank);
+      const target = combatTargetFor(tank);
       if (!target) continue;
       const dx = target.x - tank.x;
       const dz = target.z - tank.z;
@@ -61319,6 +61386,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     resetMatch();
   });
   soldierActionButton.addEventListener('click', toggleSoldierRepair);
+  tankRepairButton.addEventListener('click', toggleTankRepair);
   playAgainButton.addEventListener('click', () => {
     if (gameMode === 'campaign' && phase === 'gameover' && teamAssetsDestroyed('enemy')) {
       campaignLevelIndex = campaignLevelIndex >= CAMPAIGN_LEVELS.length - 1 ? 0 : campaignLevelIndex + 1;
@@ -61650,6 +61718,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     entityBox(group, 0.65, 0.38, 0.04, accent, -1.68, 1.75, -1.2);
     const healthFlag = buildHarborHealthFlag();
     group.add(healthFlag.sprite);
+    const targetArrow = new THREE.Group();
+    const arrowMaterial = new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false, depthWrite: false });
+    const arrowShaft = entityPart(targetArrow, new THREE.BoxGeometry(0.2, 0.85, 0.2), arrowMaterial, 0, 0.65, 0);
+    const arrowHead = entityPart(targetArrow, new THREE.ConeGeometry(0.48, 0.85, 4), arrowMaterial, 0, 0, 0, [0, 0, Math.PI]);
+    arrowShaft.renderOrder = 15;
+    arrowHead.renderOrder = 15;
+    targetArrow.position.set(0, 3.7, 0);
+    group.add(targetArrow);
     const repairRing = new THREE.Mesh(
       new THREE.RingGeometry(1.1, 1.28, 32),
       new THREE.MeshBasicMaterial({
@@ -61672,7 +61748,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       group.add(worker);
       workers.push(worker);
     }
-    return { group, workers, repairRing, healthFlag };
+    return { group, workers, repairRing, healthFlag, targetArrow };
   }
 
   function disposeHarborLink(link) {
@@ -61752,6 +61828,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         workers: built.workers,
         repairRing: built.repairRing,
         healthFlag: built.healthFlag,
+        targetArrow: built.targetArrow,
         x: site.x,
         z: site.z,
         radius: 2.2,
@@ -61775,6 +61852,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       if (tank.healMarker) tank.healMarker.visible = false;
     }
     for (const harbor of harbors) {
+      if (harbor.targetArrow) {
+        harbor.targetArrow.visible = !harbor.disabled;
+        harbor.targetArrow.position.y = 3.7 + Math.sin(elapsed * 3 + harbor.x) * 0.14;
+      }
       const previousTarget = harbor.repairTarget;
       if (harbor.disabled) {
         clearHarborLinks(harbor);
@@ -62525,6 +62606,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       scene.remove(unit.group);
     } else if (unit.kind === 'harbor') {
       unit.group.rotation.z = 0.12;
+      if (unit.targetArrow) unit.targetArrow.visible = false;
       clearHarborLinks(unit);
       unit.repairTarget = null;
       unit.repairRing.visible = false;
@@ -63383,7 +63465,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         campaignLevelIndex = 1;
         const rubicon = currentModeSettings();
         assert(rubicon.playerTanks === 5 && rubicon.enemyTanks === 5, 'Expected Rubicon to be a team battle');
-        assert(rubicon.features.harbors && rubicon.features.airfield && rubicon.features.machineGuns && !rubicon.features.naval && !rubicon.features.planes, 'Expected Rubicon to add harbors, turrets, and airfield');
+        assert(rubicon.features.harbors && rubicon.features.airfield && rubicon.features.machineGuns && rubicon.features.planes && !rubicon.features.naval, 'Expected Rubicon to add harbors, turrets, airfield, and planes');
         campaignLevelIndex = 2;
         const control = currentModeSettings();
         assert(control.playerTanks === 1 && control.enemyTanks === 1, 'Expected High Ground to return to a duel');
@@ -63602,6 +63684,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       assert(harbors.every((harbor) => harbor.workers.length === 2 && harbor.group.visible), 'Expected two visible workers per harbor');
       assert(harbors.every((harbor) => terrain.getSurfaceHeight(harbor.x, harbor.z) > BASE_HEIGHT + 0.1), 'Expected each harbor to be on dry land');
       assert(harbors.every((harbor) => harbor.kind === 'harbor' && harbor.health === HARBOR_HEALTH && harbor.healthFlag.sprite.visible && militaryUnits().includes(harbor)), 'Expected each harbor to be a targetable asset with a health flag');
+      assert(harbors.every((harbor) => harbor.targetArrow && harbor.targetArrow.visible && harbor.targetArrow.children.length >= 2), 'Expected every harbor to have a visible target arrow');
     });
 
     test('Team assets use red and blue palettes', () => {
@@ -63629,6 +63712,56 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         assert(getHealMarkerMaterial('player') !== getHealMarkerMaterial('enemy'), 'Expected distinct team healing colors');
       } finally {
         for (const group of temporaryPlanes) disposeMilitaryGroup(group);
+      }
+    });
+
+    test('Damaged player tank can be repaired on demand', () => {
+      const oldMode = gameMode;
+      const oldPhase = phase;
+      const oldHealth = player.health;
+      const oldReload = player.reloadRemaining;
+      const oldDriveTarget = driveTarget;
+      const oldDriveSpeed = player.driveSpeed;
+      const oldMarkerVisible = player.driveMarker.visible;
+      const oldSoldier = playerSoldier;
+      const oldRepairing = playerTankRepairing;
+      const oldCharging = charging;
+      const oldAiming = aimingActive;
+      const oldCursorAim = cursorAimActive;
+      const oldStatus = statusMessage.textContent;
+      try {
+        gameMode = '1v1';
+        phase = 'aim';
+        player.health = 40;
+        player.reloadRemaining = 0;
+        player.driveSpeed = 0;
+        driveTarget = null;
+        playerSoldier = null;
+        playerTankRepairing = false;
+        updateHUD();
+        assert(!tankRepairButton.hidden, 'Expected a repair option for a damaged living tank');
+        toggleTankRepair();
+        assert(playerTankRepairing, 'Expected the repair option to start repairs');
+        updateTankRepair(1);
+        closeEnough(player.health, 52);
+        beginCharge();
+        assert(!playerTankRepairing && phase === 'charging', 'Expected aiming to cancel tank repair');
+      } finally {
+        gameMode = oldMode;
+        phase = oldPhase;
+        player.health = oldHealth;
+        player.reloadRemaining = oldReload;
+        driveTarget = oldDriveTarget;
+        player.driveSpeed = oldDriveSpeed;
+        player.driveMarker.visible = oldMarkerVisible;
+        playerSoldier = oldSoldier;
+        playerTankRepairing = oldRepairing;
+        charging = oldCharging;
+        aimingActive = oldAiming;
+        cursorAimActive = oldCursorAim;
+        statusMessage.textContent = oldStatus;
+        updateTankPosition(player);
+        updateHUD();
       }
     });
 
@@ -63823,6 +63956,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         repairTarget: harbor.repairTarget,
         workersVisible: harbor.workers.map((worker) => worker.visible),
         ringVisible: harbor.repairRing.visible,
+        arrowVisible: harbor.targetArrow.visible,
       };
       const oldEffects = effects.length;
       const oldStatus = statusMessage.textContent;
@@ -63837,6 +63971,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         assert(harbor.disabled && harbor.health === 0, 'Expected the harbor to be destroyed');
         assert(teamAssetsDestroyed('enemy'), 'Expected destroyed tanks and harbor to win');
         assert(harbor.healthFlag.lastDisabled === true, 'Expected the harbor flag to show destruction');
+        assert(!harbor.targetArrow.visible, 'Expected the target arrow to hide with the destroyed harbor');
         enemy.health = 100;
         assert(!teamAssetsDestroyed('enemy'), 'Expected a living tank to prevent victory');
       } finally {
@@ -63846,6 +63981,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         enemy.health = oldEnemyHealth;
         harbor.health = oldHarbor.health;
         harbor.disabled = oldHarbor.disabled;
+        harbor.targetArrow.visible = oldHarbor.arrowVisible;
         harbor.group.rotation.z = oldHarbor.rotationZ;
         harbor.repairTarget = oldHarbor.repairTarget;
         harbor.workers.forEach((worker, index) => { worker.visible = oldHarbor.workersVisible[index]; });
@@ -63855,6 +63991,40 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         updateHarborHealthFlag(harbor);
         statusMessage.textContent = oldStatus;
         updateMilitaryHUD();
+        updateHUD();
+      }
+    });
+
+    test('AI tanks target the harbor after opposing tanks are destroyed', () => {
+      const oldMode = gameMode;
+      const oldPhase = phase;
+      const oldFlags = { ...featureFlags };
+      const oldHealths = new Map(allTanks.map((tank) => [tank, tank.health]));
+      const tank = allTanks.find((item) => item.team === 'enemy' && !item.isPlayer);
+      const oldDriveTarget = tank.driveTarget;
+      const oldMarkerVisible = tank.driveMarker.visible;
+      const opposingHarbor = harborForTeam(opposingTeam(tank.team));
+      const oldHarborDisabled = opposingHarbor.disabled;
+      try {
+        gameMode = '5v5';
+        phase = 'aim';
+        featureFlags.harbors = true;
+        for (const other of allTanks) other.health = other === tank ? 100 : 0;
+        opposingHarbor.disabled = false;
+        assert(combatTargetFor(tank) === opposingHarbor, 'Expected the opposing harbor to become the AI target');
+        tank.driveTarget = null;
+        planTankMovement(tank);
+        assert(tank.driveTarget, 'Expected the AI tank to move toward the harbor');
+        opposingHarbor.disabled = true;
+        assert(combatTargetFor(tank) === null, 'Expected no harbor target after the harbor is destroyed');
+      } finally {
+        for (const other of allTanks) other.health = oldHealths.get(other);
+        tank.driveTarget = oldDriveTarget;
+        tank.driveMarker.visible = oldMarkerVisible;
+        opposingHarbor.disabled = oldHarborDisabled;
+        gameMode = oldMode;
+        phase = oldPhase;
+        Object.assign(featureFlags, oldFlags);
         updateHUD();
       }
     });
@@ -65457,6 +65627,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         updateReloadDisplay();
         updateDriving(Math.min(realDt, 0.5));
         updateSoldierRepair(dt);
+        updateTankRepair(dt);
         updateTrackAudio();
         updateDrivingSmoke(Math.min(realDt, 0.2));
         updateEnemyAI(Math.min(realDt, 0.2));

@@ -10,11 +10,13 @@ Serve this folder with any static web server and open `index.html`. The root fil
 
 - **1 vs 1:** one player tank against one AI tank.
 - **5 vs 5:** you control one tank with four AI teammates against five AI tanks.
-- **Mouse:** click ground to drive; click a carrier, flak cannon, or plane to target it; hold left mouse to charge; release to fire; move while holding to adjust; drag to orbit.
+- **Mouse:** click ground to drive; click a carrier, flak cannon, harbor, or plane to target it; hold left mouse to charge; release to fire; move while holding to adjust; drag to orbit.
 - **Phone:** tap ground to drive; tap a military target to aim at it; pinch or use + and − to zoom; hold and release to fire; move while holding to adjust; drag before holding to orbit.
 - Music and SFX have independent toggles and buses with a shared limiter. The procedural march uses a 132 BPM, eight-bar D-minor phrase with brass, bass, pads, drums, and a final snare roll. Stopping music cleans up tracked voices and rewinds the phrase. Fullscreen depends on browser support.
 - Phone camera zoom supports two-finger pinch and visible +/− buttons. Pinch cancels an active drive or charge to prevent accidental actions.
 - While aiming, a terrain-aligned crosshair marks the predicted impact. Releasing or cancelling aim hides targeting visuals and returns the player turret to neutral.
+- Damaged living tanks can use **Repair tank** while stationary. Driving or aiming stops repair; destroyed-tank recovery remains soldier-based.
+- Harbors display target arrows. AI tanks attack the opposing harbor after all enemy tanks are destroyed. Rubicon's captured airfield can spawn planes.
 - Phone smoke use is capped: fewer explosion particles, one driving puff per emitter, a 24-puff driving-smoke limit, an eight-effect limit, and throttled wreck-smoke updates.
 - The island includes an off-center mountain, a narrow downhill river, and a lake with its own coastal outlet. The river and lake do not have to connect.
 - Roads avoid water corridors and steep slopes. Buildings, wildlife, and flowers stay clear of the river and lake outlet.
@@ -42,4 +44,4 @@ See `PROMPT.md` for the sanitized initial generation prompt and refinement histo
 
 ## Verification
 
-69 built-in checks pass in three consecutive headless Chromium runs of the self-contained file. Coverage includes gameplay, aiming, terrain, water, combat, campaign, wildlife, recovery, movement, and music systems. This release check verifies script execution and built-in assertions only. It does not establish phone frame rate, fullscreen, touch input, visual quality, or speaker audibility. Audio tests use mocked graphs; speaker audibility was not verified and requires listening on a device. Real-time leaf-float playback was not visually verified in the background iframe.
+71 built-in checks pass in headless Chromium runs of the self-contained file. Coverage includes gameplay, aiming, terrain, water, combat, campaign, wildlife, recovery, movement, and music systems. This release check verifies script execution and built-in assertions only. It does not establish phone frame rate, fullscreen, touch input, visual quality, or speaker audibility. Audio tests use mocked graphs; speaker audibility was not verified and requires listening on a device. Real-time leaf-float playback was not visually verified in the background iframe.

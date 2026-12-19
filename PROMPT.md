@@ -49,6 +49,7 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 - Added campaign and Freemode setup, water and carrier targeting, terrain-aligned impact crosshairs, and neutral turret restoration when aiming ends.
 - Improved campaign balance and close-range firing, three-hit plane and flak combat, and tank and soldier turret repair.
 - Added falling trees, wandering and dazed blackened animals, crushable blackened animals, and timed leaf-float recovery to normal shape.
+- Enabled Rubicon airfield plane spawning, added harbor target arrows, direct tank repair, and harbor-seeking AI after tank elimination.
 
 ## Publish scope
 

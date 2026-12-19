@@ -350,6 +350,33 @@
         line-height: 1.4;
       }
 
+      .military-status {
+        margin-top: 7px;
+        color: #b7c8bd;
+        font-size: 0.66rem;
+        line-height: 1.45;
+      }
+
+      .military-status span {
+        display: block;
+      }
+
+      .military-status span:last-child {
+        color: #f2c14e;
+      }
+
+      .zoom-controls {
+        display: flex;
+        gap: 6px;
+        margin-top: 7px;
+      }
+
+      .zoom-controls .button {
+        flex: 1;
+        min-height: 32px;
+        padding: 4px 8px;
+      }
+
       .fire-button {
         display: flex;
         align-items: center;
@@ -1218,7 +1245,7 @@
   </head>
   <body>
     <main id="app">
-      <div id="scene" aria-label="A large voxel island with tanks, a flowing river, ocean, birds, farms, houses, trees, cows, sheep, and volumetric clouds"></div>
+      <div id="scene" aria-label="A large voxel island with tanks, carrier boats, planes, flak cannons, a flowing river, ocean, birds, farms, houses, trees, cows, sheep, and volumetric clouds"></div>
       <div class="hud">
         <header class="topbar">
           <div class="brand">
@@ -1281,6 +1308,15 @@
             </select>
           </label>
           <p id="team-summary" class="team-summary">1 vs 1 duel</p>
+          <div class="military-status" aria-label="Naval and air status">
+            <span id="player-military-status">Your carrier ready</span>
+            <span id="enemy-military-status">Enemy carrier ready</span>
+            <span id="air-status">Planes 0 vs 0</span>
+          </div>
+          <div class="zoom-controls" aria-label="Camera zoom">
+            <button id="zoom-out" class="button" type="button" aria-label="Zoom camera out">−</button>
+            <button id="zoom-in" class="button" type="button" aria-label="Zoom camera in">+</button>
+          </div>
           <details class="advanced-controls" hidden>
             <summary>Advanced controls</summary>
           <label class="control-label" for="angle-input">
@@ -1305,7 +1341,7 @@
             <span id="charge-value">0%</span>
           </button>
           <div class="charge-track"><div id="charge-bar"></div><span id="charge-target-marker" aria-hidden="true"></span></div>
-          <p class="control-hint">Click or tap ground to drive. Hold to aim and charge; release to fire. Drag to orbit. Move while holding to adjust.</p>
+          <p class="control-hint">Click or tap ground to drive. Click a carrier or flak cannon to target it. Hold to aim and charge; release to fire. Drag to orbit.</p>
           <details class="advanced-controls" hidden>
             <summary>Movement and terrain</summary>
           <div class="movement-controls">
@@ -1358,7 +1394,8 @@
           <div class="start-instructions">
             <h3>How to play</h3>
             <p><strong>Mouse:</strong> Click ground to drive. Hold left mouse to aim and charge; release to fire. Move while holding to adjust. Drag left mouse to orbit.</p>
-            <p><strong>Phone:</strong> Tap ground to drive. Hold and release to aim and fire. Move while holding to adjust. Drag before holding to orbit.</p>
+            <p><strong>Phone:</strong> Tap ground to drive. Pinch or use + and − to zoom. Hold and release to aim and fire. Move while holding to adjust. Drag before holding to orbit.</p>
+            <p><strong>Naval and air:</strong> Each side has a carrier boat and flak cannon. Destroy enemy military targets to disable them.</p>
             <p><strong>Goal:</strong> Destroy the opposing team. Civilian hits cost 10 points.</p>
           </div>
           <div class="start-actions">
@@ -54447,6 +54484,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   const enemyName = document.querySelector('#enemy-name');
   const modeSelect = document.querySelector('#game-mode');
   const teamSummary = document.querySelector('#team-summary');
+  const playerMilitaryStatus = document.querySelector('#player-military-status');
+  const enemyMilitaryStatus = document.querySelector('#enemy-military-status');
+  const airStatus = document.querySelector('#air-status');
   const turnLabel = document.querySelector('#turn-label');
   const shotLabel = document.querySelector('#shot-label');
   const scoreLabel = document.querySelector('#score-label');
@@ -54476,6 +54516,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   const testButton = document.querySelector('#test-button');
   const resetButton = document.querySelector('#reset-button');
   const viewButton = document.querySelector('#view-button');
+  const zoomInButton = document.querySelector('#zoom-in');
+  const zoomOutButton = document.querySelector('#zoom-out');
   const musicToggle = document.querySelector('#music-toggle');
   const sfxToggle = document.querySelector('#sfx-toggle');
   const gameOver = document.querySelector('#game-over');
@@ -54497,6 +54539,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const GRAVITY = 9.8;
+  const SHELL_BASE_SPEED = 9;
+  const SHELL_SPEED_RANGE = 16;
   const BASE_HEIGHT = -3;
   const OCEAN_LEVEL = BASE_HEIGHT + 0.75;
   const GRID_SIZE = 121;
@@ -54508,6 +54552,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   const TANK_HIT_SCORE = 100;
   const TANK_SPLASH_SCORE = 25;
   const TANK_DESTROY_SCORE = 500;
+  const MILITARY_DESTROY_SCORE = 250;
+  const NAVAL_DAMAGE_SCALE = 0.22;
 
   function reportError(error) {
     console.error(error);
@@ -54916,6 +54962,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const craterColor = new THREE.Color(0x554b40);
       const dirtColor = new THREE.Color(0x9a7652);
       const rockColor = new THREE.Color(0x7b8178);
+      const peakColor = new THREE.Color(0x9aa29a);
+      const snowColor = new THREE.Color(0xd9ded4);
       const channelColor = new THREE.Color(0x596f68);
       const cornerCount = (this.size + 1) * (this.size + 1);
       this.cornerHeights = new Float32Array(cornerCount);
@@ -54961,7 +55009,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           topColor.multiplyScalar(0.94 + ((colorX * 17 + colorZ * 31) % 13) / 100);
           topColor.lerp(dirtColor, road * 0.86);
           topColor.lerp(channelColor, clamp(channel, 0, 1) * 0.55);
-          if (height > 4) topColor.lerp(rockColor, clamp((height - 4) / 6, 0, 0.7));
+          if (height > 3.5) {
+            const altitude = clamp((height - 3.5) / 5, 0, 1);
+            topColor.lerp(rockColor, altitude * 0.9);
+            topColor.lerp(peakColor, altitude * 0.35);
+            if (height > 5.5) topColor.lerp(snowColor, clamp((height - 5.5) / 2.5, 0, 0.65));
+          }
           topColor.lerp(craterColor, damage * 0.58);
           colors.push(topColor.r, topColor.g, topColor.b);
         }
@@ -56354,6 +56407,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       isPlayer,
       spawnIndex,
       driveTarget: null,
+      wreck: null,
       driveMarker: makeDriveMarker(team === 'player' ? 0x8fd6d0 : 0xd66b55),
       ai: { fireCooldown: 2.5, moveCooldown: 0, aimBias: 0, aimBiasTimer: 0 },
     };
@@ -56422,6 +56476,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function rotatePlayer(direction) {
+    if (soldierCanAct()) {
+      playerSoldier.heading = (playerSoldier.heading + direction * 15 + 360) % 360;
+      updateSoldierPosition();
+      setStatus(`Soldier heading: ${Math.round(playerSoldier.heading)}°.`);
+      return;
+    }
     if (!playerCanAct() || charging) return;
     cursorAimActive = false;
     setTankHeading(player, player.heading + direction * 15);
@@ -56451,6 +56511,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   for (const tank of allTanks) updateTankPosition(tank);
 
   let entities = [];
+  let playerSoldier = null;
   function entityMaterial(color, options = {}) {
     return new THREE.MeshStandardMaterial({ color, roughness: 0.86, metalness: 0, ...options });
   }
@@ -56492,11 +56553,48 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     return windowGroup;
   }
 
+  function buildSoldier() {
+    const group = new THREE.Group();
+    const uniform = entityMaterial(0x5f7355, { flatShading: true });
+    const uniformLight = entityMaterial(0x78906a, { flatShading: true });
+    const skin = entityMaterial(0xd7aa82, { flatShading: true });
+    const boot = entityMaterial(0x3d3832, { flatShading: true });
+    const poleMaterial = entityMaterial(0x6b5540, { flatShading: true });
+    const flagMaterial = entityMaterial(0xffffff, { side: THREE.DoubleSide, roughness: 0.8 });
+    entityBox(group, 0.42, 0.58, 0.34, uniform, 0, 0.95, 0);
+    entityBox(group, 0.46, 0.08, 0.38, boot, 0, 0.68, 0);
+    const head = entityPart(group, new THREE.SphereGeometry(0.2, 8, 6), skin, 0, 1.42, 0);
+    entityPart(group, new THREE.SphereGeometry(0.23, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), uniformLight, 0, 1.52, 0);
+    const legs = [];
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Group();
+      leg.position.set(0, 0.55, side * 0.16);
+      group.add(leg);
+      entityPart(leg, new THREE.CylinderGeometry(0.07, 0.08, 0.45, 6), uniform, 0, -0.22, 0);
+      entityBox(leg, 0.16, 0.12, 0.18, boot, 0.06, -0.46, 0);
+      legs.push(leg);
+    }
+    const arms = [];
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.position.set(0, 1.15, side * 0.28);
+      group.add(arm);
+      entityPart(arm, new THREE.CylinderGeometry(0.055, 0.065, 0.42, 6), uniform, 0, -0.18, 0);
+      entityPart(arm, new THREE.SphereGeometry(0.07, 6, 4), skin, 0, -0.4, 0);
+      arms.push(arm);
+    }
+    arms[1].rotation.z = 0.55;
+    const pole = entityPart(group, new THREE.CylinderGeometry(0.025, 0.025, 1.15, 6), poleMaterial, 0.22, 1.25, 0.34);
+    const flag = entityPart(group, new THREE.PlaneGeometry(0.58, 0.36), flagMaterial, 0.51, 1.62, 0.34);
+    group.userData.soldier = { legs, arms, flag, pole, head };
+    return group;
+  }
+
   function buildTree() {
     const group = new THREE.Group();
     const bark = entityMaterial(0x6b4c35, { flatShading: true });
     const barkLight = entityMaterial(0x86613f, { flatShading: true });
-    entityPart(group, new THREE.CylinderGeometry(0.16, 0.28, 1.9, 7), bark, 0, 0.95, 0);
+    const trunk = entityPart(group, new THREE.CylinderGeometry(0.16, 0.28, 1.9, 7), bark, 0, 0.95, 0);
     entityBox(group, 0.12, 0.12, 0.55, bark, -0.2, 0.12, 0, [0, 0.65, 0]);
     entityBox(group, 0.12, 0.12, 0.55, bark, 0.2, 0.12, 0, [0, -0.65, 0]);
     entityBox(group, 0.12, 0.12, 0.55, barkLight, 0, 0.12, 0.2, [0.65, 0, 0]);
@@ -56523,7 +56621,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       leaves.scale.set(scale * 1.1, scale * 0.85, scale);
       leaves.rotation.set(index * 0.3, index * 0.7, index * 0.2);
     });
-    group.userData.tree = { crown };
+    group.userData.tree = { crown, trunk };
     return group;
   }
 
@@ -56807,6 +56905,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       state: 'idle',
       burning: false,
       burnTimer: 0,
+      smouldering: false,
       panicTimer: 0,
       dead: false,
       flee: new THREE.Vector3(1, 0, 0),
@@ -57144,6 +57243,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   let chargeStarted = 0;
   let cursorAimPower = 0.5;
   let cursorAimActive = false;
+  let cursorMilitaryTarget = null;
   let shotNumber = 1;
   let score = 0;
   let civilianHits = 0;
@@ -57156,6 +57256,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   let elapsed = 0;
   let firstFrame = true;
   const effects = [];
+  const wrecks = [];
+  let wreckMarkerMaterial = null;
+  const navalUnits = [];
+  const flakGuns = [];
+  const planes = [];
+  const airTracers = [];
   const drivingSmoke = [];
   const drivingSmokeGeometry = new THREE.SphereGeometry(0.26, 10, 8);
   const scorchMarks = [];
@@ -57176,6 +57282,150 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   function playerCanAct() {
     return (phase === 'aim' || phase === 'charging') && player.health > 0;
+  }
+
+  function soldierCanAct() {
+    return Boolean(playerSoldier && phase !== 'start' && phase !== 'gameover');
+  }
+
+  function clearSoldier() {
+    if (playerSoldier) scene.remove(playerSoldier.group);
+    playerSoldier = null;
+    driveMarker.visible = false;
+  }
+
+  function updateSoldierPosition() {
+    if (!playerSoldier) return;
+    playerSoldier.group.position.set(
+      playerSoldier.x,
+      terrain.getSurfaceHeight(playerSoldier.x, playerSoldier.z),
+      playerSoldier.z,
+    );
+    playerSoldier.group.rotation.y = THREE.MathUtils.degToRad(playerSoldier.heading);
+  }
+
+  function spawnSoldier(tank) {
+    if (playerSoldier) return playerSoldier;
+    const group = buildSoldier();
+    scene.add(group);
+    const heading = THREE.MathUtils.degToRad(tank.heading);
+    const candidates = [
+      [tank.x + Math.sin(heading) * 1.3, tank.z + Math.cos(heading) * 1.3],
+      [tank.x - Math.sin(heading) * 1.3, tank.z - Math.cos(heading) * 1.3],
+      [tank.x - Math.cos(heading) * 1.3, tank.z + Math.sin(heading) * 1.3],
+      [tank.x, tank.z],
+    ].map(([x, z]) => ({ x: clamp(x, -WORLD_HALF + 1, WORLD_HALF - 1), z: clamp(z, -WORLD_HALF + 1, WORLD_HALF - 1) }));
+    const spawn = candidates.find((point) => terrain.getSurfaceHeight(point.x, point.z) > BASE_HEIGHT + 0.1) || candidates[0];
+    playerSoldier = {
+      group,
+      x: spawn.x,
+      z: spawn.z,
+      heading: tank.heading,
+      target: null,
+      walkPhase: 0,
+      moveTimer: 0,
+    };
+    updateSoldierPosition();
+    driveTarget = null;
+    driveMarker.visible = false;
+    if (phase === 'charging') phase = 'aim';
+    charging = false;
+    cursorAimActive = false;
+    charge = 0;
+    trajectory.visible = false;
+    targetMarker.visible = false;
+    setStatus('Your tank is disabled. A soldier with a white flag is ready to walk.');
+    updateHUD();
+    return playerSoldier;
+  }
+
+  function setSoldierTarget(point) {
+    if (!soldierCanAct()) return;
+    const x = clamp(point.x, -WORLD_HALF + 1, WORLD_HALF - 1);
+    const z = clamp(point.z, -WORLD_HALF + 1, WORLD_HALF - 1);
+    if (terrain.getSurfaceHeight(x, z) <= BASE_HEIGHT + 0.1) {
+      setStatus('Choose a point on land for the soldier to walk to.');
+      return;
+    }
+    if (Math.hypot(x - playerSoldier.x, z - playerSoldier.z) < 0.25) {
+      playerSoldier.target = null;
+      driveMarker.visible = false;
+      return;
+    }
+    playerSoldier.target = { x, z };
+    driveMarker.position.set(x, terrain.getSurfaceHeight(x, z) + 0.12, z);
+    driveMarker.visible = true;
+    setStatus('Walking to the marked point.');
+  }
+
+  function moveSoldier(forward, strafe = 0) {
+    if (!soldierCanAct()) return;
+    const heading = THREE.MathUtils.degToRad(playerSoldier.heading);
+    const distance = 0.65;
+    const dx = (forward * Math.cos(heading) + strafe * Math.sin(heading)) * distance;
+    const dz = (-forward * Math.sin(heading) + strafe * Math.cos(heading)) * distance;
+    const nextX = clamp(playerSoldier.x + dx, -WORLD_HALF + 1, WORLD_HALF - 1);
+    const nextZ = clamp(playerSoldier.z + dz, -WORLD_HALF + 1, WORLD_HALF - 1);
+    if (!canMoveBetween(terrain.heightmap, playerSoldier.x, playerSoldier.z, nextX, nextZ)) {
+      setStatus('That route is too steep for the soldier.');
+      return;
+    }
+    playerSoldier.x = nextX;
+    playerSoldier.z = nextZ;
+    playerSoldier.target = null;
+    playerSoldier.moveTimer = 0.18;
+    driveMarker.visible = false;
+    updateSoldierPosition();
+  }
+
+  function updateSoldier(dt) {
+    if (!playerSoldier) return;
+    const soldier = playerSoldier;
+    let moving = false;
+    if (soldierCanAct() && soldier.target) {
+      const dx = soldier.target.x - soldier.x;
+      const dz = soldier.target.z - soldier.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < 0.12) {
+        soldier.target = null;
+        driveMarker.visible = false;
+      } else {
+        const desiredHeading = Math.atan2(-dz, dx);
+        let error = desiredHeading - THREE.MathUtils.degToRad(soldier.heading);
+        error = Math.atan2(Math.sin(error), Math.cos(error));
+        const maxTurn = THREE.MathUtils.degToRad(120) * dt;
+        soldier.heading += THREE.MathUtils.radToDeg(clamp(error, -maxTurn, maxTurn));
+        const alignment = clamp(Math.cos(error), 0, 1);
+        const step = Math.min(distance, 2.2 * dt * alignment);
+        if (step > 0.0001) {
+          const nextHeading = THREE.MathUtils.degToRad(soldier.heading);
+          const nextX = soldier.x + Math.cos(nextHeading) * step;
+          const nextZ = soldier.z - Math.sin(nextHeading) * step;
+          if (canMoveBetween(terrain.heightmap, soldier.x, soldier.z, nextX, nextZ)) {
+            soldier.x = nextX;
+            soldier.z = nextZ;
+            moving = true;
+            soldier.moveTimer = 0.12;
+          } else {
+            soldier.target = null;
+            driveMarker.visible = false;
+            setStatus('The soldier route is blocked by steep terrain.');
+          }
+        }
+      }
+    }
+    soldier.moveTimer = Math.max(0, soldier.moveTimer - dt);
+    const walking = moving || soldier.moveTimer > 0;
+    soldier.walkPhase += dt * (walking ? 9 : 2);
+    updateSoldierPosition();
+    const parts = soldier.group.userData.soldier;
+    const stride = Math.sin(soldier.walkPhase) * (walking ? 0.45 : 0.025);
+    parts.legs[0].rotation.x = stride;
+    parts.legs[1].rotation.x = -stride;
+    parts.arms[0].rotation.x = -stride * 0.45;
+    parts.arms[1].rotation.x = stride * 0.2;
+    parts.flag.rotation.y = Math.sin(elapsed * 4) * 0.15;
+    parts.flag.rotation.z = Math.sin(elapsed * 3) * 0.08;
   }
 
   function teamHealthPercent(team) {
@@ -57257,20 +57507,22 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   function updateControlDisplay() {
     const isGameOver = phase === 'gameover';
     const isStart = phase === 'start';
-    const playerActive = player.health > 0 && !isStart;
+    const tankActive = player.health > 0 && !isStart && !isGameOver;
+    const soldierActive = soldierCanAct();
+    const playerActive = tankActive || soldierActive;
     const canMove = !isGameOver && playerActive && !charging;
-    fireButton.disabled = isGameOver || !playerActive || player.reloadRemaining > 0;
+    fireButton.disabled = isGameOver || !tankActive || player.reloadRemaining > 0;
     moveForwardButton.disabled = !canMove;
     moveBackButton.disabled = !canMove;
     moveLeftButton.disabled = !canMove;
     moveRightButton.disabled = !canMove;
     rotateLeftButton.disabled = !canMove;
     rotateRightButton.disabled = !canMove;
-    turretLeftButton.disabled = isGameOver || !playerActive;
-    turretRightButton.disabled = isGameOver || !playerActive;
-    angleInput.disabled = isGameOver || !playerActive;
+    turretLeftButton.disabled = isGameOver || !tankActive;
+    turretRightButton.disabled = isGameOver || !tankActive;
+    angleInput.disabled = isGameOver || !tankActive;
     rotationInput.disabled = !canMove;
-    turretInput.disabled = isGameOver || !playerActive;
+    turretInput.disabled = isGameOver || !tankActive;
     fireButton.classList.toggle('charging', charging);
     if (isStart) {
       turnLabel.textContent = 'Choose a mode';
@@ -57278,6 +57530,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     } else if (isGameOver) {
       turnLabel.textContent = 'Match complete';
       fireButtonLabel.textContent = 'Match complete';
+    } else if (soldierActive) {
+      turnLabel.textContent = 'Soldier on foot';
+      fireButtonLabel.textContent = 'White flag';
     } else if (!playerActive) {
       turnLabel.textContent = 'AI team active';
       fireButtonLabel.textContent = 'Your tank disabled';
@@ -57295,11 +57550,11 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     shotLabel.textContent = `Shot ${String(shotNumber).padStart(2, '0')}`;
     chargeValue.textContent = `${Math.round(charge * 100)}%`;
     chargeBar.style.width = `${charge * 100}%`;
-    const showChargeTarget = cursorAimActive && !isGameOver && !isStart;
+    const showChargeTarget = cursorAimActive && tankActive;
     chargeTargetMarker.style.display = showChargeTarget ? 'block' : 'none';
     chargeTargetMarker.style.left = `${cursorAimPower * 100}%`;
     angleOutput.textContent = `${angleDegrees}°`;
-    headingOutput.textContent = `${Math.round(player.heading)}°`;
+    headingOutput.textContent = `${Math.round(playerSoldier ? playerSoldier.heading : player.heading)}°`;
     turretOutput.textContent = `${Math.round(player.turretYaw)}°`;
     updateTimeDisplay();
   }
@@ -57312,6 +57567,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     updateTerrainDisplay();
     updateReloadDisplay();
     updateControlDisplay();
+    updateMilitaryHUD();
   }
 
   function makeWind() {
@@ -57324,30 +57580,47 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   let audioContext = null;
   let masterGain = null;
   let sfxGain = null;
+  let musicCompressor = null;
+  let masterLimiter = null;
   let noiseBuffer = null;
   const trackVoices = new Map();
+  const musicVoices = new Set();
   let musicEnabled = true;
   let sfxEnabled = true;
   let musicStarted = false;
   let musicTimer = null;
   let nextNoteTime = 0;
   let musicStep = 0;
-  const marchNotes = [48, 48, 55, 48, 53, 55, 48, 43, 48, 48, 55, 60, 53, 55, 43, 48];
 
-  const musicTempo = 96;
-  const musicStepDuration = 60 / musicTempo / 2;
+  const MUSIC_BUS_LEVEL = 0.55;
+  const SFX_BUS_LEVEL = 0.8;
+  const musicTempo = 132;
+  const musicStepsPerBeat = 2;
+  const musicBeatsPerBar = 4;
+  const musicStepsPerBar = musicStepsPerBeat * musicBeatsPerBar;
+  const musicPhraseBars = 8;
+  const musicPhraseSteps = musicStepsPerBar * musicPhraseBars;
+  const musicStepDuration = 60 / musicTempo / musicStepsPerBeat;
   const musicChordProgression = [
-    { bass: 36, pad: [60, 64, 67, 71] },
-    { bass: 45, pad: [57, 60, 64, 67] },
-    { bass: 41, pad: [53, 57, 60, 64] },
-    { bass: 43, pad: [55, 59, 62, 65] }
+    { bass: 38, pad: [57, 62, 65] },
+    { bass: 38, pad: [57, 62, 65, 69] },
+    { bass: 34, pad: [58, 62, 65] },
+    { bass: 36, pad: [55, 60, 64] },
+    { bass: 38, pad: [57, 62, 65, 69] },
+    { bass: 34, pad: [58, 62, 65, 70] },
+    { bass: 31, pad: [55, 58, 62] },
+    { bass: 33, pad: [57, 61, 64] },
   ];
-  const musicBassPattern = [0, null, null, 7, null, 12, null, null];
-  const musicMotif = [
-    72, null, 76, null, 79, null, 76, null,
-    69, null, 72, 76, null, 72, 69, null,
-    69, null, 72, 77, null, 76, 72, null,
-    71, null, 74, 77, 74, 71, 67, null
+  const musicBassPattern = [0, null, null, 7, 0, null, 7, null];
+  const musicLeadPattern = [
+    [62, null, 62, 65, null, 69, 67, 65],
+    [62, null, 65, 69, 72, null, 69, 65],
+    [70, null, 69, 65, 62, null, 65, 69],
+    [67, null, 69, 72, 76, null, 74, 72],
+    [74, null, 72, 69, 67, 65, 62, null],
+    [70, 69, 67, 65, 62, null, 65, 67],
+    [67, null, 70, 74, 72, 70, 67, null],
+    [69, null, 73, 76, 74, null, 73, 69],
   ];
 
   function updateAudioButtons() {
@@ -57362,19 +57635,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   function setMusicEnabled(enabled) {
     musicEnabled = Boolean(enabled);
-    if (masterGain) masterGain.gain.value = musicEnabled ? 0.55 : 0;
-    if (!musicEnabled) {
-      if (musicTimer !== null) window.clearInterval(musicTimer);
-      musicTimer = null;
-      musicStarted = false;
-    }
+    if (!musicEnabled) stopMusic();
     if (musicEnabled && phase !== 'start' && phase !== 'gameover') ensureAudio();
     updateAudioButtons();
   }
 
   function setSfxEnabled(enabled) {
     sfxEnabled = Boolean(enabled);
-    if (sfxGain) sfxGain.gain.value = sfxEnabled ? 0.8 : 0;
+    if (sfxGain) sfxGain.gain.value = sfxEnabled ? SFX_BUS_LEVEL : 0;
     updateAudioButtons();
   }
 
@@ -57384,7 +57652,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       musicTimer = null;
     }
     musicStarted = false;
+    musicStep = 0;
+    nextNoteTime = 0;
     if (masterGain) masterGain.gain.value = 0;
+    stopMusicVoices();
   }
 
   function pauseAudio() {
@@ -57418,7 +57689,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function connectAudio(source, destination, pan = 0, time = null) {
-    if (!audioContext) return;
+    if (!audioContext) return null;
     const panValue = Math.max(-1, Math.min(1, pan));
     if (typeof audioContext.createStereoPanner === 'function') {
       const panner = audioContext.createStereoPanner();
@@ -57426,108 +57697,194 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       panner.pan.setValueAtTime(panValue, panTime);
       source.connect(panner);
       panner.connect(destination);
-    } else {
-      source.connect(destination);
+      return panner;
+    }
+    source.connect(destination);
+    return null;
+  }
+
+  function createMusicVoice() {
+    const voice = { sources: [], nodes: new Set(), remaining: 0 };
+    musicVoices.add(voice);
+    return voice;
+  }
+
+  function trackMusicNode(voice, node) {
+    voice.nodes.add(node);
+    return node;
+  }
+
+  function disposeMusicVoice(voice) {
+    for (const node of voice.nodes) {
+      try {
+        node.disconnect();
+      } catch (error) {
+        // The node may already be disconnected after its source ended.
+      }
+    }
+    musicVoices.delete(voice);
+  }
+
+  function startMusicSource(voice, source, time, end) {
+    voice.sources.push(source);
+    voice.remaining += 1;
+    source.onended = () => {
+      voice.remaining = Math.max(0, voice.remaining - 1);
+      try {
+        source.disconnect();
+      } catch (error) {
+        // The node may already be disconnected during a phrase reset.
+      }
+      if (voice.remaining === 0) disposeMusicVoice(voice);
+    };
+    source.start(time);
+    source.stop(end);
+  }
+
+  function stopMusicVoices() {
+    for (const voice of [...musicVoices]) {
+      for (const source of voice.sources) {
+        try {
+          source.stop();
+        } catch (error) {
+          // A source that already ended needs no further stop call.
+        }
+      }
+      disposeMusicVoice(voice);
     }
   }
 
-  function playTone(frequency, time, duration, type = 'square', volume = 0.08, pan = 0) {
-    if (!audioContext || !masterGain) return;
-    const oscillator = audioContext.createOscillator();
-    const gain = audioContext.createGain();
-    oscillator.type = type;
-    oscillator.frequency.setValueAtTime(frequency, time);
-    const end = applyGainEnvelope(
-      gain,
-      time,
-      duration,
-      volume,
-      Math.min(0.015, duration * 0.2),
-      Math.min(0.08, duration * 0.45)
-    );
-    oscillator.connect(gain);
-    connectAudio(gain, masterGain, pan, time);
-    oscillator.start(time);
-    oscillator.stop(end + 0.04);
+  function connectMusicOutput(voice, gain, pan, time) {
+    const panner = connectAudio(gain, masterGain, pan, time);
+    if (panner) trackMusicNode(voice, panner);
   }
 
-  function playNoise(time, duration = 0.12, volume = 0.07, pan = 0) {
-    if (!audioContext || !masterGain || !noiseBuffer) return;
-    const source = audioContext.createBufferSource();
-    const filter = audioContext.createBiquadFilter();
-    const gain = audioContext.createGain();
-    source.buffer = noiseBuffer;
-    source.loop = true;
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1800, time);
-    filter.Q.setValueAtTime(0.7, time);
-    const end = applyGainEnvelope(gain, time, duration, volume, 0.003, duration * 0.75);
-    source.connect(filter);
-    filter.connect(gain);
-    connectAudio(gain, masterGain, pan, time);
-    source.start(time);
-    source.stop(end + 0.02);
-  }
-
-  function playKick(time, volume = 0.16, pan = 0) {
+  function playBrassNote(note, time, duration, pan = 0, volume = 0.05) {
     if (!audioContext || !masterGain) return;
-    const oscillator = audioContext.createOscillator();
-    const gain = audioContext.createGain();
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(120, time);
-    oscillator.frequency.exponentialRampToValueAtTime(45, time + 0.16);
-    const end = applyGainEnvelope(gain, time, 0.2, volume, 0.004, 0.18);
-    oscillator.connect(gain);
-    connectAudio(gain, masterGain, pan, time);
-    oscillator.start(time);
-    oscillator.stop(end + 0.03);
-  }
-
-  function playPadNote(note, time, duration, pan) {
-    if (!audioContext || !masterGain) return;
+    const voice = createMusicVoice();
     const frequency = midiToFrequency(note);
-    const oscillator = audioContext.createOscillator();
-    const overtone = audioContext.createOscillator();
-    const overtoneGain = audioContext.createGain();
-    const filter = audioContext.createBiquadFilter();
-    const gain = audioContext.createGain();
-    oscillator.type = 'triangle';
-    oscillator.frequency.setValueAtTime(frequency, time);
-    overtone.type = 'sine';
-    overtone.frequency.setValueAtTime(frequency, time);
-    overtone.detune.setValueAtTime(4, time);
-    overtoneGain.gain.value = 0.22;
+    const filter = trackMusicNode(voice, audioContext.createBiquadFilter());
+    const gain = trackMusicNode(voice, audioContext.createGain());
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1100, time);
-    filter.Q.setValueAtTime(0.35, time);
-    const end = applyGainEnvelope(gain, time, duration, 0.035, 0.45, 0.9);
-    oscillator.connect(filter);
-    overtone.connect(overtoneGain);
-    overtoneGain.connect(filter);
+    filter.frequency.setValueAtTime(1900, time);
+    filter.frequency.exponentialRampToValueAtTime(850, time + Math.max(0.05, duration));
+    filter.Q.setValueAtTime(0.7, time);
+    const end = applyGainEnvelope(gain, time, duration, volume, 0.025, 0.12);
     filter.connect(gain);
-    connectAudio(gain, masterGain, pan, time);
-    oscillator.start(time);
-    overtone.start(time);
-    oscillator.stop(end + 0.05);
-    overtone.stop(end + 0.05);
+    connectMusicOutput(voice, gain, pan, time);
+    for (const [detune, level] of [[-7, 0.58], [7, 0.42]]) {
+      const oscillator = trackMusicNode(voice, audioContext.createOscillator());
+      const oscillatorGain = trackMusicNode(voice, audioContext.createGain());
+      oscillator.type = 'sawtooth';
+      oscillator.frequency.setValueAtTime(frequency, time);
+      oscillator.detune.setValueAtTime(detune, time);
+      oscillatorGain.gain.value = level;
+      oscillator.connect(oscillatorGain);
+      oscillatorGain.connect(filter);
+      startMusicSource(voice, oscillator, time, end + 0.04);
+    }
   }
 
-  function playHat(time, pan = 0) {
+  function playBassNote(note, time, duration, pan = 0, volume = 0.045) {
+    if (!audioContext || !masterGain) return;
+    const voice = createMusicVoice();
+    const oscillator = trackMusicNode(voice, audioContext.createOscillator());
+    const filter = trackMusicNode(voice, audioContext.createBiquadFilter());
+    const gain = trackMusicNode(voice, audioContext.createGain());
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(midiToFrequency(note), time);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, time);
+    filter.Q.setValueAtTime(0.45, time);
+    const end = applyGainEnvelope(gain, time, duration, volume, 0.008, 0.08);
+    oscillator.connect(filter);
+    filter.connect(gain);
+    connectMusicOutput(voice, gain, pan, time);
+    startMusicSource(voice, oscillator, time, end + 0.03);
+  }
+
+  function playPadNote(note, time, duration, pan = 0, volume = 0.012) {
+    if (!audioContext || !masterGain) return;
+    const voice = createMusicVoice();
+    const frequency = midiToFrequency(note);
+    const filter = trackMusicNode(voice, audioContext.createBiquadFilter());
+    const gain = trackMusicNode(voice, audioContext.createGain());
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1000, time);
+    filter.Q.setValueAtTime(0.3, time);
+    const end = applyGainEnvelope(gain, time, duration, volume, 0.32, 0.7);
+    filter.connect(gain);
+    connectMusicOutput(voice, gain, pan, time);
+    for (const [type, detune, level] of [['triangle', -3, 0.7], ['sawtooth', 5, 0.3]]) {
+      const oscillator = trackMusicNode(voice, audioContext.createOscillator());
+      const oscillatorGain = trackMusicNode(voice, audioContext.createGain());
+      oscillator.type = type;
+      oscillator.frequency.setValueAtTime(frequency, time);
+      oscillator.detune.setValueAtTime(detune, time);
+      oscillatorGain.gain.value = level;
+      oscillator.connect(oscillatorGain);
+      oscillatorGain.connect(filter);
+      startMusicSource(voice, oscillator, time, end + 0.05);
+    }
+  }
+
+  function playKick(time, volume = 0.14, pan = 0) {
+    if (!audioContext || !masterGain) return;
+    const voice = createMusicVoice();
+    const oscillator = trackMusicNode(voice, audioContext.createOscillator());
+    const gain = trackMusicNode(voice, audioContext.createGain());
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(130, time);
+    oscillator.frequency.exponentialRampToValueAtTime(48, time + 0.14);
+    const end = applyGainEnvelope(gain, time, 0.18, volume, 0.003, 0.16);
+    oscillator.connect(gain);
+    connectMusicOutput(voice, gain, pan, time);
+    startMusicSource(voice, oscillator, time, end + 0.03);
+  }
+
+  function playSnare(time, volume = 0.05, pan = 0, duration = 0.12) {
     if (!audioContext || !masterGain || !noiseBuffer) return;
-    const source = audioContext.createBufferSource();
-    const filter = audioContext.createBiquadFilter();
-    const gain = audioContext.createGain();
+    const voice = createMusicVoice();
+    const noise = trackMusicNode(voice, audioContext.createBufferSource());
+    const filter = trackMusicNode(voice, audioContext.createBiquadFilter());
+    const body = trackMusicNode(voice, audioContext.createOscillator());
+    const bodyGain = trackMusicNode(voice, audioContext.createGain());
+    const gain = trackMusicNode(voice, audioContext.createGain());
+    noise.buffer = noiseBuffer;
+    noise.loop = true;
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1900, time);
+    filter.Q.setValueAtTime(0.65, time);
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(190, time);
+    body.frequency.exponentialRampToValueAtTime(120, time + duration);
+    bodyGain.gain.value = 0.25;
+    const end = applyGainEnvelope(gain, time, duration, volume, 0.002, duration * 0.75);
+    noise.connect(filter);
+    filter.connect(gain);
+    body.connect(bodyGain);
+    bodyGain.connect(gain);
+    connectMusicOutput(voice, gain, pan, time);
+    startMusicSource(voice, noise, time, end + 0.02);
+    startMusicSource(voice, body, time, end + 0.02);
+  }
+
+  function playHat(time, pan = 0, volume = 0.008) {
+    if (!audioContext || !masterGain || !noiseBuffer) return;
+    const voice = createMusicVoice();
+    const source = trackMusicNode(voice, audioContext.createBufferSource());
+    const filter = trackMusicNode(voice, audioContext.createBiquadFilter());
+    const gain = trackMusicNode(voice, audioContext.createGain());
     source.buffer = noiseBuffer;
     source.loop = true;
     filter.type = 'highpass';
-    filter.frequency.setValueAtTime(5200, time);
+    filter.frequency.setValueAtTime(6000, time);
     filter.Q.setValueAtTime(0.4, time);
-    const end = applyGainEnvelope(gain, time, 0.055, 0.012, 0.002, 0.045);
+    const end = applyGainEnvelope(gain, time, 0.045, volume, 0.002, 0.04);
     source.connect(filter);
     filter.connect(gain);
-    connectAudio(gain, masterGain, pan, time);
-    source.start(time);
-    source.stop(end + 0.02);
+    connectMusicOutput(voice, gain, pan, time);
+    startMusicSource(voice, source, time, end + 0.02);
   }
 
   function effectTone(frequency, time, duration, type, volume, endFrequency) {
@@ -57652,12 +58009,22 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     } else if (type === 'fire') {
       effectNoise(now, 0.14, 0.12, 1400);
       effectTone(160, now, 0.12, 'square', 0.06, 70);
+    } else if (type === 'air') {
+      effectNoise(now, 0.08, 0.035, 2200);
+      effectTone(520, now, 0.06, 'square', 0.025, 280);
+    } else if (type === 'flak') {
+      effectNoise(now, 0.16, 0.09, 1100);
+      effectTone(95, now, 0.16, 'square', 0.06, 45);
     } else if (type === 'reload') {
       effectTone(420, now, 0.06, 'square', 0.05);
       effectTone(630, now + 0.09, 0.07, 'square', 0.04);
     } else if (type === 'panic') {
       effectTone(520, now, 0.18, 'sawtooth', 0.05, 760);
       effectTone(700, now + 0.12, 0.12, 'sawtooth', 0.035, 480);
+    } else if (type === 'splat') {
+      effectNoise(now, 0.22, 0.14, 900);
+      effectTone(110, now, 0.2, 'sine', 0.09, 40);
+      effectTone(70, now + 0.04, 0.25, 'triangle', 0.05, 35);
     } else if (type === 'creak') {
       effectTone(170, now, 0.55, 'sawtooth', 0.045, 65);
       effectTone(240, now + 0.08, 0.4, 'triangle', 0.025, 110);
@@ -57677,65 +58044,143 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
   }
 
+  function musicEventsForStep(step) {
+    const phraseStep = ((step % musicPhraseSteps) + musicPhraseSteps) % musicPhraseSteps;
+    const barIndex = Math.floor(phraseStep / musicStepsPerBar);
+    const barStep = phraseStep % musicStepsPerBar;
+    const chord = musicChordProgression[barIndex];
+    const events = [];
+
+    if (barStep === 0) {
+      chord.pad.forEach((note, index) => {
+        events.push({
+          type: 'pad',
+          note,
+          offset: 0,
+          duration: musicStepDuration * musicStepsPerBar + 0.18,
+          pan: index % 2 === 0 ? -0.28 : 0.28,
+          volume: 0.012,
+        });
+      });
+    }
+
+    const bassOffset = musicBassPattern[barStep];
+    if (bassOffset !== null) {
+      events.push({
+        type: 'bass',
+        note: chord.bass + bassOffset,
+        offset: 0,
+        duration: musicStepDuration * 1.65,
+        pan: 0,
+        volume: 0.045,
+      });
+    }
+
+    const leadNote = musicLeadPattern[barIndex][barStep];
+    if (leadNote !== null) {
+      events.push({
+        type: 'brass',
+        note: leadNote,
+        offset: 0,
+        duration: musicStepDuration * (barStep === 0 ? 2.1 : 1.55),
+        pan: barStep % 4 === 0 ? -0.16 : 0.16,
+        volume: 0.05,
+      });
+    }
+
+    if (barStep === 0 || barStep === 4) {
+      events.push({ type: 'kick', offset: 0, volume: 0.14, pan: 0 });
+    }
+
+    const finalRoll = barIndex === musicPhraseBars - 1 && barStep >= 4;
+    if ((barStep === 2 || barStep === 6) && !finalRoll) {
+      events.push({
+        type: 'snare',
+        offset: 0,
+        duration: 0.12,
+        volume: 0.05,
+        pan: barStep === 2 ? -0.12 : 0.12,
+      });
+    }
+    if (barStep % 2 === 1 && !finalRoll) {
+      events.push({ type: 'hat', offset: 0, pan: barStep % 4 === 1 ? -0.18 : 0.18 });
+    }
+
+    if (finalRoll) {
+      const rollIndex = (barStep - 4) * 2;
+      events.push({
+        type: 'snare',
+        offset: 0,
+        duration: 0.075,
+        volume: 0.018 + rollIndex * 0.004,
+        pan: -0.1,
+      });
+      events.push({
+        type: 'snare',
+        offset: 0.5,
+        duration: 0.075,
+        volume: 0.021 + rollIndex * 0.004,
+        pan: 0.1,
+      });
+    }
+
+    return events;
+  }
+
   function scheduleMusic() {
-    if (!audioContext || !musicEnabled || audioContext.state !== 'running') return;
+    if (!audioContext || !musicEnabled || audioContext.state !== 'running' || !masterGain) return;
     if (nextNoteTime < audioContext.currentTime - 0.1) {
       nextNoteTime = audioContext.currentTime + 0.05;
+      stopMusicVoices();
+      musicStep = 0;
     }
     const horizon = audioContext.currentTime + 0.4;
     while (nextNoteTime < horizon) {
-      const time = nextNoteTime;
-      const phraseStep = musicStep % 32;
-      const barIndex = Math.floor(phraseStep / 8);
-      const barStep = phraseStep % 8;
-      const chord = musicChordProgression[barIndex % musicChordProgression.length];
-
-      if (barStep === 0) {
-        const padDuration = musicStepDuration * 8 + 0.4;
-        chord.pad.forEach((note, index) => {
-          const pan = index % 2 === 0 ? -0.32 : 0.32;
-          playPadNote(note, time, padDuration, pan);
-        });
+      const stepTime = nextNoteTime;
+      const phraseStep = musicStep % musicPhraseSteps;
+      for (const event of musicEventsForStep(phraseStep)) {
+        const time = stepTime + event.offset * musicStepDuration;
+        if (event.type === 'pad') {
+          playPadNote(event.note, time, event.duration, event.pan, event.volume);
+        } else if (event.type === 'bass') {
+          playBassNote(event.note, time, event.duration, event.pan, event.volume);
+        } else if (event.type === 'brass') {
+          playBrassNote(event.note, time, event.duration, event.pan, event.volume);
+        } else if (event.type === 'kick') {
+          playKick(time, event.volume, event.pan);
+        } else if (event.type === 'snare') {
+          playSnare(time, event.volume, event.pan, event.duration);
+        } else if (event.type === 'hat') {
+          playHat(time, event.pan);
+        }
       }
-
-      const bassOffset = musicBassPattern[barStep];
-      if (bassOffset !== null) {
-        playTone(
-          midiToFrequency(chord.bass + bassOffset),
-          time,
-          musicStepDuration * 1.8,
-          'sine',
-          0.04,
-          0
-        );
-      }
-
-      const motifNote = musicMotif[phraseStep];
-      if (motifNote !== null) {
-        const pan = barStep % 4 === 0 ? -0.22 : 0.22;
-        playTone(
-          midiToFrequency(motifNote),
-          time,
-          musicStepDuration * 1.35,
-          'triangle',
-          0.05,
-          pan
-        );
-      }
-
-      if (barStep === 0 || (barStep === 4 && barIndex % 2 === 1)) {
-        playKick(time, 0.16, 0);
-      }
-      if (barStep === 2 || barStep === 6) {
-        playNoise(time, 0.11, 0.035, barStep === 2 ? -0.12 : 0.12);
-      }
-      if (barStep % 2 === 1) {
-        playHat(time, barStep % 4 === 1 ? -0.18 : 0.18);
-      }
-
       nextNoteTime += musicStepDuration;
-      musicStep += 1;
+      musicStep = (musicStep + 1) % musicPhraseSteps;
     }
+  }
+
+  function createAudioGraph(context) {
+    const music = context.createGain();
+    const sfx = context.createGain();
+    const compressor = context.createDynamicsCompressor();
+    const limiter = context.createDynamicsCompressor();
+    music.gain.value = musicEnabled ? MUSIC_BUS_LEVEL : 0;
+    sfx.gain.value = sfxEnabled ? SFX_BUS_LEVEL : 0;
+    compressor.threshold.value = -20;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 3;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.18;
+    limiter.threshold.value = -6;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.12;
+    music.connect(compressor);
+    sfx.connect(limiter);
+    compressor.connect(limiter);
+    limiter.connect(context.destination);
+    return { music, sfx, compressor, limiter };
   }
 
   function ensureAudio() {
@@ -57747,18 +58192,17 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
     if (!audioContext) {
       audioContext = new AudioContextClass();
-      masterGain = audioContext.createGain();
-      masterGain.gain.value = musicEnabled ? 0.55 : 0;
-      masterGain.connect(audioContext.destination);
-      sfxGain = audioContext.createGain();
-      sfxGain.gain.value = sfxEnabled ? 0.8 : 0;
-      sfxGain.connect(audioContext.destination);
+      const graph = createAudioGraph(audioContext);
+      masterGain = graph.music;
+      sfxGain = graph.sfx;
+      musicCompressor = graph.compressor;
+      masterLimiter = graph.limiter;
       noiseBuffer = audioContext.createBuffer(1, Math.floor(audioContext.sampleRate), audioContext.sampleRate);
       const channel = noiseBuffer.getChannelData(0);
       for (let index = 0; index < channel.length; index += 1) channel[index] = Math.random() * 2 - 1;
     }
-    if (masterGain) masterGain.gain.value = musicEnabled ? 0.55 : 0;
-    if (sfxGain) sfxGain.gain.value = sfxEnabled ? 0.8 : 0;
+    if (masterGain) masterGain.gain.value = musicEnabled ? MUSIC_BUS_LEVEL : 0;
+    if (sfxGain) sfxGain.gain.value = sfxEnabled ? SFX_BUS_LEVEL : 0;
     if (audioContext.state === 'suspended' || audioContext.state === 'interrupted') {
       audioContext.resume().then(() => {
         if (!audioContext || audioContext.state !== 'running') {
@@ -57767,6 +58211,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         }
         if (nextNoteTime < audioContext.currentTime) {
           nextNoteTime = audioContext.currentTime + 0.05;
+          stopMusicVoices();
+          musicStep = 0;
         }
         updateAudioButtons();
         scheduleMusic();
@@ -57774,6 +58220,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
     if (musicEnabled && !musicStarted) {
       musicStarted = true;
+      musicStep = 0;
       nextNoteTime = audioContext.currentTime + 0.05;
       musicTimer = window.setInterval(scheduleMusic, 100);
     }
@@ -57796,28 +58243,39 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     return direction.normalize();
   }
 
-  function fireTank(tank, degrees, power) {
-    if (phase === 'start' || phase === 'gameover' || tank.health <= 0 || tank.reloadRemaining > 0) return false;
-    const targetCharge = tank === player && cursorAimActive ? Math.round(cursorAimPower * 100) : null;
-    const start = muzzleFor(tank);
-    const velocity = directionFor(tank, degrees).multiplyScalar(9 + power * 11);
+  function shotDamageScale(shot) {
+    return shot.naval ? NAVAL_DAMAGE_SCALE : 1;
+  }
+
+  function spawnArtilleryShell(start, velocity, ownerTeam, ownerTank, power, naval = false) {
     const shell = new THREE.Mesh(
       new THREE.SphereGeometry(0.2, 12, 8),
-      new THREE.MeshStandardMaterial({ color: 0xffd77a, emissive: 0x9b5b20, emissiveIntensity: 0.65, roughness: 0.4 }),
+      new THREE.MeshStandardMaterial({ color: naval ? 0xffb36b : 0xffd77a, emissive: 0x9b5b20, emissiveIntensity: 0.65, roughness: 0.4 }),
     );
     shell.position.copy(start);
+    shell.scale.setScalar(naval ? 0.75 : 1);
     shell.castShadow = true;
     scene.add(shell);
     projectiles.push({
       position: start.clone(),
-      velocity,
+      velocity: velocity.clone(),
       mesh: shell,
-      owner: tank.team,
-      ownerTeam: tank.team,
-      ownerTank: tank,
+      owner: ownerTeam,
+      ownerTeam,
+      ownerTank,
       power,
       age: 0,
+      naval,
     });
+    return shell;
+  }
+
+  function fireTank(tank, degrees, power) {
+    if (phase === 'start' || phase === 'gameover' || tank.health <= 0 || tank.reloadRemaining > 0) return false;
+    const targetCharge = tank === player && cursorAimActive ? Math.round(cursorAimPower * 100) : null;
+    const start = muzzleFor(tank);
+    const velocity = directionFor(tank, degrees).multiplyScalar(SHELL_BASE_SPEED + power * SHELL_SPEED_RANGE);
+    spawnArtilleryShell(start, velocity, tank.team, tank, power);
     tank.reloadRemaining = tank.reloadDuration;
     tank.group.userData.recoil = 0.22;
     tank.group.userData.flashTimer = 0.12;
@@ -57827,6 +58285,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       charging = false;
       charge = power;
       cursorAimActive = false;
+      cursorMilitaryTarget = null;
       shotNumber += 1;
       targetMarker.visible = false;
       trajectory.visible = false;
@@ -57873,6 +58332,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function setDriveTarget(point) {
+    if (soldierCanAct()) {
+      setSoldierTarget(point);
+      return;
+    }
     if (!playerCanAct() || charging) return;
     const x = clamp(point.x, -WORLD_HALF + 1, WORLD_HALF - 1);
     const z = clamp(point.z, -WORLD_HALF + 1, WORLD_HALF - 1);
@@ -57882,6 +58345,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
     driveTarget = { x, z };
     cursorAimActive = false;
+    cursorMilitaryTarget = null;
     targetMarker.visible = false;
     driveMarker.position.set(x, terrain.getSurfaceHeight(x, z) + 0.12, z);
     driveMarker.visible = true;
@@ -57889,6 +58353,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function movePlayer(forward, strafe = 0) {
+    if (soldierCanAct()) {
+      moveSoldier(forward, strafe);
+      return;
+    }
     if (!playerCanAct() || charging) return;
     const heading = THREE.MathUtils.degToRad(player.heading);
     const distance = 1.8;
@@ -58003,7 +58471,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function updateDriving(dt) {
-    driveTarget = updateTankDriving(player, driveTarget, dt, driveMarker, true);
+    if (playerSoldier) updateSoldier(dt);
+    else driveTarget = updateTankDriving(player, driveTarget, dt, driveMarker, true);
     for (const tank of activeTanks()) {
       if (tank === player || tank.health <= 0) continue;
       const previousTarget = tank.driveTarget;
@@ -58058,7 +58527,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function spawnEffect(position, radius) {
-    const count = reducedMotion ? 14 : 54;
+    const effectLimit = compactView ? 8 : 24;
+    while (effects.length >= effectLimit) disposeEffect(effects.shift());
+    const count = compactView ? 18 : reducedMotion ? 14 : 54;
     const positions = new Float32Array(count * 3);
     const velocities = [];
     for (let index = 0; index < count; index += 1) {
@@ -58098,7 +58569,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     flash.position.copy(position);
     scene.add(flash);
     const smoke = [];
-    const smokeCount = reducedMotion ? 4 : 12;
+    const smokeCount = compactView || reducedMotion ? 4 : 12;
     for (let index = 0; index < smokeCount; index += 1) {
       const mesh = new THREE.Mesh(
         new THREE.SphereGeometry(0.22 + random() * 0.18, 8, 6),
@@ -58119,7 +58590,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       });
     }
     const debris = [];
-    const debrisCount = reducedMotion ? 4 : 9;
+    const debrisCount = compactView || reducedMotion ? 4 : 9;
     for (let index = 0; index < debrisCount; index += 1) {
       const mesh = new THREE.Mesh(
         new THREE.BoxGeometry(0.12 + random() * 0.14, 0.1 + random() * 0.12, 0.12 + random() * 0.14),
@@ -58146,13 +58617,15 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       debris,
       extras,
       age: 0,
-      life: reducedMotion ? 0.8 : 3.2,
-      sparkLife: reducedMotion ? 0.35 : 1.2,
+      life: compactView ? 2.2 : reducedMotion ? 0.8 : 3.2,
+      sparkLife: compactView ? 0.5 : reducedMotion ? 0.35 : 1.2,
       radius,
     });
   }
 
   function updateEffects(dt) {
+    const effectLimit = compactView ? 8 : 24;
+    while (effects.length > effectLimit) disposeEffect(effects.shift());
     for (let index = effects.length - 1; index >= 0; index -= 1) {
       const effect = effects[index];
       effect.age += dt;
@@ -58212,6 +58685,139 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     score += TANK_DESTROY_SCORE;
   }
 
+  function getWreckMarkerMaterial() {
+    if (wreckMarkerMaterial) return wreckMarkerMaterial;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#6f2d28';
+    context.fillRect(4, 4, 248, 120);
+    context.strokeStyle = '#f2f0dc';
+    context.lineWidth = 8;
+    context.strokeRect(8, 8, 240, 112);
+    context.fillStyle = '#ffffff';
+    context.font = 'bold 52px sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText('WRECK', 128, 64);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    wreckMarkerMaterial = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false });
+    return wreckMarkerMaterial;
+  }
+
+  function disposeWreckMarkerMaterial() {
+    if (!wreckMarkerMaterial) return;
+    if (wreckMarkerMaterial.map) wreckMarkerMaterial.map.dispose();
+    wreckMarkerMaterial.dispose();
+    wreckMarkerMaterial = null;
+  }
+
+  function createWreck(tank) {
+    if (tank.wreck) return tank.wreck;
+    const flameCount = compactView ? 3 : 5;
+    const fire = new THREE.Group();
+    for (let index = 0; index < flameCount; index += 1) {
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.12 + index * 0.018, 0.5 + index * 0.07, compactView ? 5 : 6),
+        new THREE.MeshBasicMaterial({ color: index % 2 ? 0xffd77a : 0xe56f3f, transparent: true, opacity: 0.85, depthWrite: false }),
+      );
+      flame.position.set((index - (flameCount - 1) / 2) * 0.22, 1.65 + (index % 2) * 0.22, (index % 3 - 1) * 0.2);
+      fire.add(flame);
+    }
+    tank.group.add(fire);
+    const smokeCount = compactView ? 4 : 7;
+    const smoke = new THREE.Group();
+    for (let index = 0; index < smokeCount; index += 1) {
+      const puff = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24 + index * 0.025, compactView ? 6 : 8, compactView ? 4 : 6),
+        new THREE.MeshBasicMaterial({ color: index % 2 ? 0x3d4442 : 0x59615c, transparent: true, opacity: 0.25, depthWrite: false }),
+      );
+      puff.position.set(0, 1.2 + index * 0.35, 0);
+      smoke.add(puff);
+    }
+    smoke.visible = false;
+    tank.group.add(smoke);
+    const marker = new THREE.Sprite(getWreckMarkerMaterial());
+    marker.scale.set(3.2, 1.6, 1);
+    marker.renderOrder = 10;
+    marker.position.copy(tank.group.position);
+    marker.position.y += 5.2;
+    scene.add(marker);
+    const wreck = {
+      tank,
+      fire,
+      smoke,
+      marker,
+      age: 0,
+      lastEffectUpdate: -1,
+      baseRotationX: tank.group.rotation.x,
+      baseRotationZ: tank.group.rotation.z,
+      basePivotAngle: tank.group.userData.pivot.rotation.z,
+    };
+    tank.wreck = wreck;
+    wrecks.push(wreck);
+    tank.group.visible = true;
+    tank.group.rotation.z = 0.22;
+    tank.group.rotation.x = -0.12;
+    tank.group.userData.pivot.rotation.z += THREE.MathUtils.degToRad(18);
+    return wreck;
+  }
+
+  function removeWreck(tank) {
+    const wreck = tank.wreck;
+    if (!wreck) return;
+    if (wreck.marker) scene.remove(wreck.marker);
+    for (const group of [wreck.fire, wreck.smoke]) {
+      tank.group.remove(group);
+      group.traverse((item) => {
+        if (!item.isMesh) return;
+        item.geometry.dispose();
+        item.material.dispose();
+      });
+    }
+    const index = wrecks.indexOf(wreck);
+    if (index >= 0) wrecks.splice(index, 1);
+    tank.wreck = null;
+    tank.group.rotation.x = wreck.baseRotationX;
+    tank.group.rotation.z = wreck.baseRotationZ;
+    tank.group.userData.pivot.rotation.z = wreck.basePivotAngle;
+  }
+
+  function clearWrecks() {
+    for (const tank of allTanks) removeWreck(tank);
+    wrecks.length = 0;
+    disposeWreckMarkerMaterial();
+  }
+
+  function updateWrecks(dt) {
+    for (const wreck of wrecks) {
+      wreck.age += dt;
+      wreck.marker.position.copy(wreck.tank.group.position);
+      wreck.marker.position.y += 5.2;
+      wreck.smoke.visible = wreck.age > 0.2;
+      const updateInterval = compactView ? 0.12 : 0;
+      if (updateInterval === 0 || wreck.age - wreck.lastEffectUpdate >= updateInterval) {
+        wreck.lastEffectUpdate = wreck.age;
+        wreck.fire.children.forEach((flame, index) => {
+          flame.scale.y = 0.75 + Math.sin(elapsed * 12 + index) * 0.25;
+          flame.rotation.y = elapsed * (index % 2 ? 2 : -2);
+        });
+        wreck.smoke.children.forEach((puff, index) => {
+          const progress = (wreck.age * 0.32 + index / wreck.smoke.children.length) % 1;
+          puff.position.set(
+            Math.sin(progress * 5 + index) * 0.16,
+            2 + progress * 6,
+            Math.cos(progress * 4 + index) * 0.12,
+          );
+          puff.scale.setScalar(0.65 + progress * 1.8);
+          puff.material.opacity = 0.28 * (1 - progress);
+        });
+      }
+    }
+  }
+
   function damageTank(tank, amount) {
     if (tank.health <= 0 || amount <= 0) return;
     tank.health = clamp(tank.health - amount, 0, 100);
@@ -58219,7 +58825,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       tank.driveSpeed = 0;
       tank.driveTarget = null;
       tank.driveMarker.visible = false;
-      tank.group.visible = false;
+      createWreck(tank);
+      if (tank === player) spawnSoldier(tank);
     }
     updateHealthDisplay();
     updateTeamDisplay();
@@ -58238,7 +58845,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function igniteEntity(entity) {
-    if (!entity.flammable || entity.dead || entity.crushed) return;
+    if (!entity.flammable || entity.dead || entity.crushed || entity.smouldering) return;
     entity.burning = true;
     entity.burnTimer = 6;
     entity.state = 'burning';
@@ -58247,8 +58854,56 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     if (entity.smoke) entity.smoke.visible = true;
   }
 
+  function smoulderTree(entity) {
+    if (entity.type !== 'tree' || entity.smouldering || entity.crushed) return;
+    entity.burning = false;
+    entity.burnTimer = 0;
+    entity.smouldering = true;
+    entity.state = 'smouldering';
+    entity.health = 1;
+    entity.dead = false;
+    entity.group.visible = true;
+    const parts = entity.group.userData.tree;
+    if (parts) {
+      if (parts.crown) parts.crown.visible = false;
+      for (const child of entity.group.children) {
+        if (child.isMesh && child !== parts.trunk) child.visible = false;
+      }
+      if (parts.trunk) {
+        parts.trunk.position.y = 0.32;
+        parts.trunk.scale.y = 0.34;
+      }
+    }
+    if (entity.fire) entity.fire.visible = false;
+    if (entity.smoke) {
+      entity.smoke.visible = true;
+      entity.smoke.children.forEach((puff, index) => {
+        puff.position.set(0, 0.5 + index * 0.35, 0);
+        puff.material.opacity = 0.22;
+      });
+    }
+  }
+
+  function updateSmoulderingTree(entity) {
+    if (!entity.smoke) return;
+    entity.smoke.children.forEach((puff, index) => {
+      const progress = (elapsed * 0.35 + index * 0.33) % 1;
+      puff.position.set(
+        Math.sin(progress * 4 + index) * 0.1,
+        0.45 + progress * 2.4,
+        Math.cos(progress * 3 + index) * 0.08,
+      );
+      puff.scale.setScalar(0.65 + progress * 1.2);
+      puff.material.opacity = 0.22 * (1 - progress);
+    });
+  }
+
   function destroyEntity(entity) {
     if (entity.dead || entity.crushed) return;
+    if (entity.type === 'tree' && entity.burning) {
+      smoulderTree(entity);
+      return;
+    }
     entity.dead = true;
     entity.state = 'dead';
     entity.group.visible = false;
@@ -58301,11 +58956,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
     const heading = THREE.MathUtils.degToRad(tank.heading);
     entity.crushed = true;
+    entity.smouldering = false;
     entity.state = 'crushing';
     entity.crushProgress = 0;
     entity.crushDuration = entity.type === 'tree' ? 0.9 : entity.type === 'house' ? 0.55 : entity.type === 'bush' ? 0.35 : 0.3;
     entity.crushBaseQuaternion = entity.group.quaternion.clone();
     entity.crushBaseScale = entity.group.scale.clone();
+    const animalParts = entity.animal ? entity.group.userData[entity.type] : null;
+    entity.crushLegBases = animalParts ? animalParts.legs.map((leg) => ({ position: leg.position.clone(), rotation: leg.rotation.clone() })) : [];
     entity.crushAxis = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading)).normalize();
     entity.crushQuaternion = new THREE.Quaternion();
     entity.panicTimer = 0;
@@ -58315,7 +58973,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     if (entity.fire) entity.fire.visible = false;
     if (entity.smoke) entity.smoke.visible = false;
     if (playerCaused) {
-      playSoundEffect(entity.type === 'tree' ? 'creak' : 'crush');
+      playSoundEffect('splat');
+      if (entity.type === 'tree') playSoundEffect('creak');
       setStatus(`${entity.type} crushed. Score penalty applied.`);
     }
     return true;
@@ -58338,16 +58997,24 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       );
     } else {
       entity.group.quaternion.copy(entity.crushBaseQuaternion);
+      const spread = entity.animal ? 0.65 : 0.35;
       entity.group.scale.set(
-        baseScale.x * (1 + eased * 0.35),
+        baseScale.x * (1 + eased * spread),
         baseScale.y * (1 - eased * 0.88),
-        baseScale.z * (1 + eased * 0.35),
+        baseScale.z * (1 + eased * spread),
       );
       if (entity.animal) {
         const parts = entity.group.userData[entity.type];
         if (parts) {
           parts.legs.forEach((leg, index) => {
-            leg.rotation.z = (index % 2 ? -1 : 1) * eased * 0.8;
+            const base = entity.crushLegBases[index];
+            const direction = index === 0 || index === 3 ? 1 : -1;
+            const sideX = Math.sign(base.position.x) || (index % 2 ? 1 : -1);
+            const sideZ = Math.sign(base.position.z) || (index < 2 ? -1 : 1);
+            leg.position.x = base.position.x + sideX * eased * 0.28;
+            leg.position.z = base.position.z + sideZ * eased * 0.34;
+            leg.rotation.z = direction * eased * 1.35;
+            leg.rotation.x = sideZ * eased * 0.45;
           });
           parts.head.rotation.z = eased * 0.35;
           parts.tail.rotation.y = eased * 0.5;
@@ -58394,6 +59061,11 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         continue;
       }
       if (entity.dead) continue;
+      if (entity.smouldering) {
+        updateSmoulderingTree(entity);
+        entity.group.position.set(entity.x, terrain.getSurfaceHeight(entity.x, entity.z), entity.z);
+        continue;
+      }
       if (entity.burning) {
         entity.burnTimer -= dt;
         entity.health -= dt * 3.5;
@@ -58413,7 +59085,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         }
         if (entity.health <= 0 || entity.burnTimer <= 0) destroyEntity(entity);
       }
-      if (entity.dead) continue;
+      if (entity.dead || entity.smouldering) continue;
       if (entity.animal && entity.panicTimer > 0) {
         entity.panicTimer -= dt;
         moveEntity(entity, entity.flee.x * dt * 2.4, entity.flee.z * dt * 2.4);
@@ -58471,11 +59143,17 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
   }
 
+  function drivingSmokeLimit() {
+    return compactView ? 24 : 100;
+  }
+
   function spawnDrivingSmoke(tank) {
+    if (drivingSmoke.length >= drivingSmokeLimit()) return;
     tank.group.updateMatrixWorld(true);
     const exhaust = tank.group.localToWorld(new THREE.Vector3(-1.05, 0.62, 0));
     const heading = THREE.MathUtils.degToRad(tank.heading);
-    for (let index = 0; index < 2; index += 1) {
+    const puffCount = compactView ? 1 : 2;
+    for (let index = 0; index < puffCount; index += 1) {
       const material = new THREE.MeshStandardMaterial({
         color: index === 0 ? 0x9aa69f : 0x77857f,
         roughness: 1,
@@ -58516,6 +59194,11 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function updateDrivingSmoke(dt) {
+    while (drivingSmoke.length > drivingSmokeLimit()) {
+      const puff = drivingSmoke.pop();
+      scene.remove(puff.mesh);
+      puff.mesh.material.dispose();
+    }
     for (const tank of activeTanks()) {
       const target = tank === player ? driveTarget : tank.driveTarget;
       const moving = phase !== 'gameover' && tank.health > 0 && (
@@ -58524,7 +59207,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       tank.smokeTimer -= dt;
       if (moving && tank.smokeTimer <= 0) {
         spawnDrivingSmoke(tank);
-        tank.smokeTimer = reducedMotion ? 0.25 : 0.12;
+        tank.smokeTimer = compactView ? 0.3 : reducedMotion ? 0.25 : 0.12;
       } else if (!moving) {
         tank.smokeTimer = 0;
       }
@@ -58575,6 +59258,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       tank.driveMarker.visible = false;
     }
     driveMarker.visible = false;
+    if (playerSoldier) playerSoldier.target = null;
     const enemyAlive = livingTanksOnTeam('enemy').length;
     const playerWon = enemyAlive === 0;
     playVictorySoundIfNeeded();
@@ -58595,21 +59279,26 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     updateHUD();
   }
 
-  function impact(shot, point, directTank, directEntity = null) {
+  function impact(shot, point, directTank, directEntity = null, directMilitary = null) {
     const ownerTank = shot.ownerTank;
-    const ownerTeam = ownerTank ? ownerTank.team : shot.owner;
+    const ownerTeam = ownerTank ? ownerTank.team : (shot.ownerTeam || shot.owner);
     const playerCaused = ownerTank === player;
     const power = shot.power;
+    const damageScale = shotDamageScale(shot);
     const tanksBefore = new Map(activeTanks().map((tank) => [tank, tank.health]));
+    const militaryBefore = new Map(militaryUnits().map((unit) => [unit, unit.health]));
     let impactScore = 0;
-    const radius = 1.8 + power * 1.8;
-    const depth = 1.4 + power * 2.2;
+    const airOrNavalImpact = directMilitary && (directMilitary.kind === 'boat' || directMilitary.kind === 'plane');
+    const radius = shot.naval ? 1.2 + power * 1.2 : 1.8 + power * 1.8;
+    const depth = shot.naval ? 0.45 + power * 0.8 : 1.4 + power * 2.2;
     const previousCivilianHits = civilianHits;
-    const changed = terrain.applyCrater(point, radius, depth);
-    waterVersion += 1;
-    rebuildWaterVolume();
-    updateFlowerMatrices();
-    addScorchMark(point.x, point.z, radius * 0.65);
+    const changed = airOrNavalImpact ? [] : terrain.applyCrater(point, radius, depth);
+    if (!airOrNavalImpact) {
+      waterVersion += 1;
+      rebuildWaterVolume();
+      updateFlowerMatrices();
+      addScorchMark(point.x, point.z, radius * 0.65);
+    }
     if (changed.length > 0) craterCount += 1;
     spawnEffect(point, radius);
     playSoundEffect('explosion');
@@ -58619,8 +59308,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const tankCenter = tank.group.position.clone().add(new THREE.Vector3(0, 0.9, 0));
       const distance = tankCenter.distanceTo(point);
       let damage = 0;
-      if (directTank === tank) damage += 38 + power * 22;
-      if (distance < radius * 1.8) damage += Math.max(0, 32 * (1 - distance / (radius * 1.8)));
+      if (directTank === tank) damage += (38 + power * 22) * damageScale;
+      if (distance < radius * 1.8) damage += Math.max(0, 32 * (1 - distance / (radius * 1.8))) * damageScale;
       if (damage > 0) {
         damageTank(tank, damage);
         if (playerCaused && tank.team !== player.team) {
@@ -58646,6 +59335,23 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       if (entity.animal && distance < radius * 2) panicEntity(entity, point);
       if (damage > 0) damageEntity(entity, damage, playerCaused, directEntity === entity, point);
     }
+    for (const unit of militaryUnits()) {
+      if (unit.disabled || unit.team === ownerTeam) continue;
+      const center = militaryPosition(unit);
+      const distance = center.distanceTo(point);
+      let damage = 0;
+      if (directMilitary === unit) damage += 60 + power * 30;
+      if (distance < radius * 2) damage += Math.max(0, 32 * (1 - distance / (radius * 2)));
+      damage *= damageScale;
+      if (damage > 0) damageMilitary(unit, damage, playerCaused);
+    }
+    if (playerCaused) {
+      for (const [unit, previousHealth] of militaryBefore) {
+        if (unit.team !== player.team && previousHealth > 0 && unit.disabled) {
+          impactScore += MILITARY_DESTROY_SCORE;
+        }
+      }
+    }
     const shotIndex = projectiles.indexOf(shot);
     if (shotIndex >= 0) projectiles.splice(shotIndex, 1);
     scene.remove(shot.mesh);
@@ -58654,12 +59360,15 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const scoreNote = impactScore > 0 ? ` +${impactScore} points.` : '';
     if (civilianHits > previousCivilianHits) setStatus(`Civilian hit. Score penalty: ${CIVILIAN_PENALTY} points.${scoreNote}`);
     else if (directEntity) setStatus(`${directEntity.type} hit. ${changed.length} terrain cells changed.${scoreNote}`);
+    else if (directMilitary) setStatus(`${directMilitary.label} hit.${directMilitary.disabled ? ' Disabled.' : ''}${scoreNote}`);
     else setStatus(`Impact. ${changed.length} terrain cells changed. ${scorchMarks.length} scorch marks.${scoreNote}`);
     updateHUD();
     const friendlyAlive = livingTanksOnTeam('player').length;
     const enemyAlive = livingTanksOnTeam('enemy').length;
     if (friendlyAlive === 0 || enemyAlive === 0) finishGame();
-    else if (gameMode === '5v5' && player.health <= 0) setStatus('Your tank is disabled. AI teammates continue.');
+    else if (gameMode === '5v5' && player.health <= 0) setStatus(playerSoldier
+      ? 'Your tank is disabled. Walk the soldier with WASD or tap the ground.'
+      : 'Your tank is disabled. AI teammates continue.');
   }
 
   function updateProjectile(dt, shot) {
@@ -58688,6 +59397,25 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
       if (tankHit) {
         impact(shot, tankHit, directTank);
+        return;
+      }
+      let militaryHit = null;
+      let directMilitary = null;
+      let militaryClosest = Infinity;
+      for (const unit of militaryUnits()) {
+        if (unit.disabled || unit.team === ownerTeam) continue;
+        const hit = segmentSphereHit(previous, next.position, militaryPosition(unit), unit.radius);
+        if (hit) {
+          const distance = previous.distanceTo(hit);
+          if (distance < militaryClosest) {
+            militaryClosest = distance;
+            militaryHit = hit;
+            directMilitary = unit;
+          }
+        }
+      }
+      if (militaryHit) {
+        impact(shot, militaryHit, null, null, directMilitary);
         return;
       }
       let entityHit = null;
@@ -58773,7 +59501,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const degrees = clamp(45 + (random() - 0.5) * 14, 30, 65);
     const radians = THREE.MathUtils.degToRad(degrees);
     const requiredSpeed = Math.sqrt((distance * GRAVITY) / Math.max(0.2, Math.sin(2 * radians)));
-    const power = clamp((requiredSpeed - 9) / 11 + wind.x * 0.018 + (random() - 0.5) * 0.3, 0.12, 0.94);
+    const power = clamp((requiredSpeed - SHELL_BASE_SPEED) / SHELL_SPEED_RANGE + wind.x * 0.018 + (random() - 0.5) * 0.3, 0.12, 0.94);
     setTankAngle(tank, degrees);
     fireTank(tank, degrees, power);
   }
@@ -58790,7 +59518,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     trajectoryDirty = false;
     const power = phase === 'charging' ? Math.max(charge, 0.12) : 0.48;
     const start = muzzleFor(player);
-    const velocity = directionFor(player, angleDegrees).multiplyScalar(9 + power * 11);
+    const velocity = directionFor(player, angleDegrees).multiplyScalar(SHELL_BASE_SPEED + power * SHELL_SPEED_RANGE);
     const position = start.clone();
     const points = [position.clone()];
     for (let step = 0; step < 90; step += 1) {
@@ -58829,9 +59557,11 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   function updateCamera() {
     const follow = 0.18;
-    cameraTarget.x += (player.x - cameraTarget.x) * follow;
-    cameraTarget.z += (player.z - cameraTarget.z) * follow;
-    cameraTarget.y += (player.group.position.y + 1 - cameraTarget.y) * follow;
+    const focus = playerSoldier || player;
+    const focusHeight = playerSoldier ? 1.1 : 1;
+    cameraTarget.x += (focus.x - cameraTarget.x) * follow;
+    cameraTarget.z += (focus.z - cameraTarget.z) * follow;
+    cameraTarget.y += (focus.group.position.y + focusHeight - cameraTarget.y) * follow;
     const horizontal = cameraRadius * Math.sin(cameraPhi);
     camera.position.set(
       cameraTarget.x + horizontal * Math.sin(cameraTheta),
@@ -58911,21 +59641,132 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     downAt: 0,
     moved: false,
     point: null,
+    military: null,
     holdHandled: false,
     chargeStarted: false,
   };
 
-  function terrainPointFromEvent(event) {
+  const touchPointers = new Map();
+  let pinchGesture = null;
+  let suppressTouchAction = false;
+
+  function setCameraRadius(value) {
+    cameraRadius = clamp(value, 22, compactView ? 180 : 150);
+    updateCamera();
+  }
+
+  function touchDistance() {
+    const points = [...touchPointers.values()];
+    if (points.length < 2) return 0;
+    return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+  }
+
+  function cancelCanvasAction() {
+    if (charging) {
+      charging = false;
+      phase = 'aim';
+      charge = 0;
+      updateHUD();
+    }
+    pointerAction.down = false;
+    pointerAction.button = -1;
+    pointerAction.pointerId = null;
+    pointerAction.point = null;
+    pointerAction.military = null;
+    pointerAction.holdHandled = false;
+    pointerAction.chargeStarted = false;
+    pointerAction.moved = false;
+    orbit.down = false;
+    targetMarker.visible = false;
+  }
+
+  function beginPinch() {
+    if (touchPointers.size < 2) return;
+    pinchGesture = { distance: Math.max(1, touchDistance()), radius: cameraRadius };
+    suppressTouchAction = true;
+    cancelCanvasAction();
+    setStatus('Pinch to zoom. Release both fingers to continue.');
+  }
+
+  function handleTouchStart(event) {
+    if (event.pointerType !== 'touch') return false;
+    touchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touchPointers.size >= 2) {
+      if (!pinchGesture) beginPinch();
+      else pinchGesture = { distance: Math.max(1, touchDistance()), radius: cameraRadius };
+      event.preventDefault();
+      return true;
+    }
+    if (suppressTouchAction) {
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  function handleTouchMove(event) {
+    if (event.pointerType !== 'touch' || !touchPointers.has(event.pointerId)) return false;
+    touchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinchGesture && touchPointers.size >= 2) {
+      const distance = touchDistance();
+      if (distance > 0) setCameraRadius(pinchGesture.radius * pinchGesture.distance / distance);
+      event.preventDefault();
+      return true;
+    }
+    if (suppressTouchAction) {
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  function handleTouchEnd(event) {
+    if (event.pointerType !== 'touch') return false;
+    const wasGesture = suppressTouchAction || Boolean(pinchGesture);
+    touchPointers.delete(event.pointerId);
+    if (pinchGesture) {
+      if (touchPointers.size >= 2) pinchGesture = { distance: Math.max(1, touchDistance()), radius: cameraRadius };
+      else pinchGesture = null;
+    }
+    if (touchPointers.size === 0) suppressTouchAction = false;
+    if (wasGesture) {
+      cancelCanvasAction();
+      event.preventDefault();
+      return true;
+    }
+    return false;
+  }
+
+  function setRayFromEvent(event) {
     const bounds = renderer.domElement.getBoundingClientRect();
     pointer.set(
       ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
       -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
     );
     raycaster.setFromCamera(pointer, camera);
+  }
+
+  function terrainPointFromEvent(event) {
+    setRayFromEvent(event);
     const start = raycaster.ray.origin.clone();
     const end = start.clone().addScaledVector(raycaster.ray.direction, 140);
     const hit = raycastHeightmap(start, end, surfaceHeightmap);
     return hit.hit ? hit.point : null;
+  }
+
+  function militaryHitFromEvent(event) {
+    setRayFromEvent(event);
+    const groups = militaryUnits()
+      .filter((unit) => !unit.disabled && unit.group.visible)
+      .map((unit) => unit.group);
+    const hits = raycaster.intersectObjects(groups, true);
+    for (const hit of hits) {
+      let object = hit.object;
+      while (object && !object.userData.militaryUnit) object = object.parent;
+      const unit = object && object.userData.militaryUnit;
+      if (unit && !unit.disabled && unit.group.visible) return { point: hit.point.clone(), unit };
+    }
+    return null;
   }
 
   function showTarget(point) {
@@ -58949,26 +59790,56 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     return clamp(THREE.MathUtils.radToDeg(Math.atan2(dy, horizontal)), 20, 75);
   }
 
-  function aimTurretAt(point) {
+  function aimTurretAt(point, militaryTarget = null) {
     if (!point || !playerCanAct()) return false;
-    if (terrain.getSurfaceHeight(point.x, point.z) <= BASE_HEIGHT + 0.1) {
+    if (!militaryTarget && terrain.getSurfaceHeight(point.x, point.z) <= BASE_HEIGHT + 0.1) {
       setStatus('Aim at land on the island.');
       return false;
     }
+    cursorMilitaryTarget = militaryTarget;
     showTarget(point);
     if (phase !== 'aim' && phase !== 'charging') return false;
     player.group.updateMatrixWorld(true);
-    const start = player.group.localToWorld(new THREE.Vector3(0, 1.48, 0));
+    const start = militaryTarget ? muzzleFor(player) : player.group.localToWorld(new THREE.Vector3(0, 1.48, 0));
     const dx = point.x - player.x;
     const dz = point.z - player.z;
-    const desiredHeading = Math.atan2(-dz, dx);
+    let desiredHeading;
+    let nextAngle;
+    if (militaryTarget) {
+      const flightTime = clamp(Math.hypot(point.x - start.x, point.z - start.z) / 16, 2, 5.5);
+      const aimPoint = point.clone();
+      if (militaryTarget.kind === 'boat') {
+        const futureT = militaryTarget.t + militaryTarget.speed * flightTime;
+        const side = militaryTarget.team === 'player' ? -1 : 1;
+        aimPoint.set(
+          side * (WORLD_HALF + 7 + Math.cos(futureT) * 2),
+          militaryTarget.group.position.y + 1.1,
+          Math.sin(futureT) * 24,
+        );
+      } else if (militaryTarget.kind === 'plane') {
+        const heading = THREE.MathUtils.degToRad(militaryTarget.heading);
+        const speed = militaryTarget.team === 'enemy' ? 6.4 : 5.6;
+        aimPoint.set(
+          point.x + Math.cos(heading) * speed * flightTime,
+          Math.max(12, point.y),
+          point.z - Math.sin(heading) * speed * flightTime,
+        );
+      }
+      const velocity = navalVelocityFor(start, aimPoint);
+      const speed = velocity.length();
+      cursorAimPower = clamp((speed - SHELL_BASE_SPEED) / SHELL_SPEED_RANGE, 0.3, 1);
+      desiredHeading = Math.atan2(-velocity.z, velocity.x);
+      nextAngle = clamp(THREE.MathUtils.radToDeg(Math.atan2(velocity.y, Math.hypot(velocity.x, velocity.z))), 20, 75);
+    } else {
+      desiredHeading = Math.atan2(-dz, dx);
+      const horizontal = Math.max(1, Math.hypot(point.x - start.x, point.z - start.z));
+      const requiredSpeed = Math.sqrt(GRAVITY * horizontal);
+      cursorAimPower = clamp((requiredSpeed - SHELL_BASE_SPEED) / SHELL_SPEED_RANGE, 0.3, 0.85);
+      nextAngle = ballisticAngleFor(start, point, SHELL_BASE_SPEED + cursorAimPower * SHELL_SPEED_RANGE);
+    }
     let relativeHeading = desiredHeading - THREE.MathUtils.degToRad(player.heading);
     relativeHeading = Math.atan2(Math.sin(relativeHeading), Math.cos(relativeHeading));
     setTurretYaw(player, THREE.MathUtils.radToDeg(relativeHeading));
-    const horizontal = Math.max(1, Math.hypot(point.x - start.x, point.z - start.z));
-    const requiredSpeed = Math.sqrt(GRAVITY * horizontal);
-    cursorAimPower = clamp((requiredSpeed - 9) / 11, 0.3, 0.85);
-    const nextAngle = ballisticAngleFor(start, point, 9 + cursorAimPower * 11);
     angleDegrees = Math.round(nextAngle);
     angleInput.value = String(angleDegrees);
     setTankAngle(player, angleDegrees);
@@ -58976,7 +59847,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     turretInput.value = String(Math.round(player.turretYaw));
     turretInput.setAttribute('value', turretInput.value);
     trajectoryDirty = true;
-    setStatus(`Target set. Charge to about ${Math.round(cursorAimPower * 100)}%.`);
+    setStatus(militaryTarget
+      ? `${militaryTarget.label} targeted. Charge to about ${Math.round(cursorAimPower * 100)}%.`
+      : `Target set. Charge to about ${Math.round(cursorAimPower * 100)}%.`);
     updateControlDisplay();
     return true;
   }
@@ -58985,7 +59858,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     if (!pointerAction.down || pointerAction.button !== 0 || pointerAction.holdHandled || pointerAction.moved || !playerCanAct()) return;
     if (performance.now() - pointerAction.downAt < POINTER_HOLD_DELAY) return;
     pointerAction.holdHandled = true;
-    const aimed = pointerAction.point ? aimTurretAt(pointerAction.point) : false;
+    const aimed = pointerAction.point ? aimTurretAt(pointerAction.point, pointerAction.military) : false;
     if (aimed && phase === 'aim') {
       beginCharge(true);
       pointerAction.chargeStarted = charging;
@@ -58993,8 +59866,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   renderer.domElement.addEventListener('pointerdown', (event) => {
+    if (handleTouchStart(event)) return;
     if (performance.now() < ignoreCanvasPointerUntil) return;
-    if (!playerCanAct() && event.button === 0) return;
+    if (!playerCanAct() && !soldierCanAct() && event.button === 0) return;
     if (event.button !== 0) {
       orbit.down = true;
       orbit.x = event.clientX;
@@ -59004,7 +59878,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       event.preventDefault();
       return;
     }
-    if (!playerCanAct()) return;
+    if (!playerCanAct() && !soldierCanAct()) return;
     pointerAction.down = true;
     pointerAction.button = 0;
     pointerAction.pointerId = event.pointerId;
@@ -59014,7 +59888,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     pointerAction.startY = event.clientY;
     pointerAction.downAt = performance.now();
     pointerAction.moved = false;
-    pointerAction.point = terrainPointFromEvent(event);
+    const militaryHit = militaryHitFromEvent(event);
+    pointerAction.point = militaryHit ? militaryHit.point : terrainPointFromEvent(event);
+    pointerAction.military = militaryHit ? militaryHit.unit : null;
     pointerAction.holdHandled = false;
     pointerAction.chargeStarted = false;
     showTarget(pointerAction.point);
@@ -59023,6 +59899,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   });
 
   renderer.domElement.addEventListener('pointermove', (event) => {
+    if (handleTouchMove(event)) return;
     if (performance.now() < ignoreCanvasPointerUntil) return;
     if (pointerAction.down && pointerAction.button === 0) {
       if (Math.hypot(event.clientX - pointerAction.startX, event.clientY - pointerAction.startY) > 5) {
@@ -59038,10 +59915,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         updateCamera();
         return;
       }
-      const point = terrainPointFromEvent(event);
+      const militaryHit = militaryHitFromEvent(event);
+      const point = militaryHit ? militaryHit.point : terrainPointFromEvent(event);
       if (point) {
         pointerAction.point = point;
-        if (pointerAction.holdHandled || charging) aimTurretAt(point);
+        pointerAction.military = militaryHit ? militaryHit.unit : null;
+        if (pointerAction.holdHandled || charging) aimTurretAt(point, pointerAction.military);
         else showTarget(point);
       }
       pointerAction.x = event.clientX;
@@ -59061,6 +59940,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   });
 
   renderer.domElement.addEventListener('pointerup', (event) => {
+    if (handleTouchEnd(event)) return;
     if (performance.now() < ignoreCanvasPointerUntil) return;
     if (pointerAction.down && pointerAction.button === 0 && event.pointerId === pointerAction.pointerId) {
       if (pointerAction.moved && !pointerAction.holdHandled) {
@@ -59071,22 +59951,35 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         setStatus('View rotated. Hold to fire.');
         return;
       }
-      const point = pointerAction.point || terrainPointFromEvent(event);
+      const militaryHit = pointerAction.military
+        ? { point: pointerAction.point, unit: pointerAction.military }
+        : militaryHitFromEvent(event);
+      const point = pointerAction.point || (militaryHit ? militaryHit.point : terrainPointFromEvent(event));
+      const military = militaryHit ? militaryHit.unit : null;
       if (pointerAction.chargeStarted && charging) releaseCharge();
-      else if (!pointerAction.moved && point) setDriveTarget(point);
+      else if (!pointerAction.moved && point && military) {
+        if (playerCanAct()) {
+          aimTurretAt(point, military);
+          setStatus('Hold the cursor to charge. Release to fire.');
+        } else {
+          setStatus('The soldier cannot fire at military targets.');
+        }
+      } else if (!pointerAction.moved && point) setDriveTarget(point);
       else if (point && phase === 'aim') {
-        aimTurretAt(point);
+        aimTurretAt(point, military);
         setStatus('Hold the cursor to charge. Release to fire.');
       }
       pointerAction.down = false;
       pointerAction.button = -1;
       pointerAction.pointerId = null;
+      pointerAction.military = null;
       return;
     }
     if (orbit.down) orbit.down = false;
   });
 
-  renderer.domElement.addEventListener('pointercancel', () => {
+  renderer.domElement.addEventListener('pointercancel', (event) => {
+    if (handleTouchEnd(event)) return;
     if (pointerAction.chargeStarted && charging) {
       charging = false;
       phase = 'aim';
@@ -59097,6 +59990,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     pointerAction.down = false;
     pointerAction.button = -1;
     pointerAction.pointerId = null;
+    pointerAction.military = null;
     orbit.down = false;
   });
 
@@ -59104,8 +59998,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   renderer.domElement.addEventListener('wheel', (event) => {
     event.preventDefault();
-    cameraRadius = clamp(cameraRadius + event.deltaY * 0.02, 22, compactView ? 180 : 150);
-    updateCamera();
+    setCameraRadius(cameraRadius + event.deltaY * 0.02);
   }, { passive: false });
 
   angleInput.addEventListener('input', () => {
@@ -59142,9 +60035,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   rotateLeftButton.addEventListener('click', () => rotatePlayer(-1));
   rotateRightButton.addEventListener('click', () => rotatePlayer(1));
   rotationInput.addEventListener('input', () => {
-    if (!playerCanAct() || charging) return;
+    if ((!playerCanAct() && !soldierCanAct()) || charging) return;
     cursorAimActive = false;
-    setTankHeading(player, Number(rotationInput.value));
+    if (soldierCanAct()) {
+      playerSoldier.heading = Number(rotationInput.value);
+      updateSoldierPosition();
+    } else {
+      setTankHeading(player, Number(rotationInput.value));
+    }
     rotationInput.setAttribute('value', rotationInput.value);
     trajectoryDirty = true;
     updateControlDisplay();
@@ -59160,6 +60058,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   turretLeftButton.addEventListener('click', () => rotateTurret(-1));
   turretRightButton.addEventListener('click', () => rotateTurret(1));
   viewButton.addEventListener('click', resetView);
+  zoomInButton.addEventListener('click', () => setCameraRadius(cameraRadius * 0.85));
+  zoomOutButton.addEventListener('click', () => setCameraRadius(cameraRadius * 1.15));
   musicToggle.addEventListener('click', () => setMusicEnabled(!musicEnabled));
   sfxToggle.addEventListener('click', () => setSfxEnabled(!sfxEnabled));
   updateAudioButtons();
@@ -59235,8 +60135,447 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     startButton.textContent = `Start ${modeSelect.value === '5v5' ? '5 vs 5' : '1 vs 1'}`;
   }
 
+  function militaryUnits() {
+    return [...navalUnits, ...flakGuns, ...planes];
+  }
+
+  function militaryPosition(unit) {
+    if (!unit) return new THREE.Vector3();
+    const position = unit.group.position.clone();
+    if (unit.kind === 'boat' || unit.kind === 'flak') position.y += 1.1;
+    else if (allTanks.includes(unit)) position.y += 0.9;
+    return position;
+  }
+
+  function registerMilitary(unit) {
+    unit.group.userData.militaryUnit = unit;
+    unit.group.traverse((item) => {
+      item.userData.militaryUnit = unit;
+    });
+    scene.add(unit.group);
+  }
+
+  function buildCarrierBoat(team) {
+    const group = new THREE.Group();
+    const hull = entityMaterial(team === 'player' ? 0x47716f : 0x8a5548, { flatShading: true });
+    const deck = entityMaterial(0x9a8562, { flatShading: true });
+    const dark = entityMaterial(0x26383a, { flatShading: true });
+    const accent = entityMaterial(team === 'player' ? 0x8fd6d0 : 0xf0b29a, { flatShading: true });
+    entityBox(group, 4.8, 0.65, 1.8, hull, 0, 0, 0);
+    entityBox(group, 3.4, 0.18, 1.55, deck, 0, 0.45, 0);
+    entityBox(group, 1.25, 0.8, 1.2, deck, -0.8, 0.85, 0);
+    entityBox(group, 0.7, 0.45, 0.7, dark, -0.8, 1.45, 0);
+    for (let index = -1; index <= 1; index += 1) {
+      entityBox(group, 0.12, 0.03, 1.2, accent, 0.4 + index * 0.65, 0.58, 0);
+    }
+    entityBox(group, 0.08, 1.2, 0.08, accent, -2, 0.9, 0);
+    const turret = new THREE.Group();
+    turret.position.set(0.9, 0.75, 0);
+    group.add(turret);
+    entityPart(turret, new THREE.CylinderGeometry(0.38, 0.48, 0.35, 8), dark, 0, 0.15, 0);
+    entityPart(turret, new THREE.CylinderGeometry(0.07, 0.1, 1.4, 8), dark, 0.65, 0.28, 0, [0, 0, -Math.PI / 2]);
+    group.userData.turret = turret;
+    return group;
+  }
+
+  function buildFlakCannon(team) {
+    const group = new THREE.Group();
+    const base = entityMaterial(0x596b62, { flatShading: true });
+    const dark = entityMaterial(0x26383a, { flatShading: true });
+    const accent = entityMaterial(team === 'player' ? 0x8fd6d0 : 0xf0b29a, { flatShading: true });
+    entityPart(group, new THREE.CylinderGeometry(0.65, 0.85, 0.35, 8), base, 0, 0.18, 0);
+    entityBox(group, 0.9, 0.45, 0.8, base, 0, 0.55, 0);
+    for (const side of [-1, 1]) {
+      entityPart(group, new THREE.CylinderGeometry(0.06, 0.09, 1.25, 7), dark, 0.55, 0.75, side * 0.18, [0, 0, -Math.PI / 2]);
+    }
+    entityBox(group, 0.12, 0.7, 0.12, accent, -0.35, 0.9, 0);
+    return group;
+  }
+
+  function buildPlane(team) {
+    const group = new THREE.Group();
+    const body = entityMaterial(team === 'player' ? 0x6f8f83 : 0x9a6252, { flatShading: true });
+    const wing = entityMaterial(team === 'player' ? 0x8fd6d0 : 0xf0b29a, { flatShading: true });
+    const dark = entityMaterial(0x26383a, { flatShading: true });
+    entityPart(group, new THREE.CylinderGeometry(0.16, 0.24, 1.8, 8), body, 0, 0, 0, [0, 0, -Math.PI / 2]);
+    entityBox(group, 1.0, 0.08, 2.4, wing, 0, 0, 0);
+    entityBox(group, 0.55, 0.06, 1.0, wing, -0.7, 0, 0);
+    entityPart(group, new THREE.ConeGeometry(0.18, 0.5, 8), wing, 1.1, 0, 0, [0, 0, -Math.PI / 2]);
+    entityPart(group, new THREE.SphereGeometry(0.16, 8, 6), dark, 1, 0, 0);
+    entityBox(group, 0.05, 0.7, 0.08, dark, 1.25, 0, 0);
+    return group;
+  }
+
+  function positionBoat(boat) {
+    const side = boat.team === 'player' ? -1 : 1;
+    const x = side * (WORLD_HALF + 7 + Math.cos(boat.t) * 2);
+    const z = Math.sin(boat.t) * 24;
+    const dx = -side * Math.sin(boat.t) * 2;
+    const dz = Math.cos(boat.t) * 24;
+    boat.group.position.set(x, OCEAN_LEVEL + 0.18 + Math.sin(elapsed * 2 + boat.t) * 0.08, z);
+    boat.group.rotation.y = Math.atan2(-dz, dx);
+  }
+
+  function createBoat(team) {
+    const boat = {
+      kind: 'boat',
+      team,
+      group: buildCarrierBoat(team),
+      health: 100,
+      maxHealth: 100,
+      disabled: false,
+      radius: 2.4,
+      label: team === 'player' ? 'Your carrier' : 'Enemy carrier',
+      t: team === 'player' ? 0 : Math.PI,
+      speed: 0.1,
+      fireCooldown: 3 + random() * 3,
+      launchCooldown: team === 'player' ? 5 : 3,
+    };
+    positionBoat(boat);
+    registerMilitary(boat);
+    navalUnits.push(boat);
+    return boat;
+  }
+
+  function createFlakCannon(team) {
+    const spawn = spawnLocation(team, 0);
+    const side = team === 'player' ? -1 : 1;
+    const candidates = [
+      { x: spawn.x, z: spawn.z + 12 },
+      { x: spawn.x, z: spawn.z - 12 },
+      { x: side * (TANK_START_X - 3), z: 14 },
+      { x: side * (TANK_START_X - 3), z: -14 },
+      { x: side * 24, z: 0 },
+    ];
+    const point = candidates.find((candidate) => (
+      terrain.getSurfaceHeight(candidate.x, candidate.z) > BASE_HEIGHT + 0.1
+      && waterDepthAt(candidate.x, candidate.z) < 0.08
+    )) || spawn;
+    const flak = {
+      kind: 'flak',
+      team,
+      group: buildFlakCannon(team),
+      health: 60,
+      maxHealth: 60,
+      disabled: false,
+      radius: 0.85,
+      label: team === 'player' ? 'Your flak cannon' : 'Enemy flak cannon',
+      cooldown: 1 + random(),
+    };
+    flak.group.position.set(point.x, terrain.getSurfaceHeight(point.x, point.z), point.z);
+    flak.group.rotation.y = team === 'player' ? 0 : Math.PI;
+    registerMilitary(flak);
+    flakGuns.push(flak);
+    return flak;
+  }
+
+  function activePlanes(team) {
+    return planes.filter((plane) => plane.team === team && !plane.disabled);
+  }
+
+  function launchPlane(boat) {
+    if (phase === 'start' || phase === 'gameover' || boat.disabled || activePlanes(boat.team).length >= 1) return null;
+    const plane = {
+      kind: 'plane',
+      team: boat.team,
+      group: buildPlane(boat.team),
+      health: 45,
+      maxHealth: 45,
+      disabled: false,
+      radius: 1.1,
+      label: boat.team === 'player' ? 'Your plane' : 'Enemy plane',
+      heading: boat.team === 'player' ? 0 : 180,
+      fireCooldown: 1 + random(),
+      target: null,
+    };
+    plane.group.position.copy(boat.group.position).add(new THREE.Vector3(0, 2.2, 0));
+    plane.group.rotation.y = THREE.MathUtils.degToRad(plane.heading);
+    registerMilitary(plane);
+    planes.push(plane);
+    playSoundEffect('air');
+    updateMilitaryHUD();
+    return plane;
+  }
+
+  function navalVelocityFor(start, target) {
+    const dx = target.x - start.x;
+    const dz = target.z - start.z;
+    const horizontal = Math.max(0.5, Math.hypot(dx, dz));
+    const flightTime = clamp(horizontal / 16, 2, 5.5);
+    const windTime = flightTime * flightTime * 0.5;
+    return new THREE.Vector3(
+      (dx - wind.x * windTime) / flightTime,
+      ((target.y - start.y) + GRAVITY * windTime) / flightTime,
+      (dz - (wind.z || 0) * windTime) / flightTime,
+    );
+  }
+
+  function fireNavalArtillery(boat) {
+    if (boat.disabled || phase === 'start' || phase === 'gameover') return false;
+    const targets = activeTanks().filter((tank) => tank.team !== boat.team && tank.health > 0);
+    if (targets.length === 0) return false;
+    const target = targets[Math.floor(random() * targets.length)];
+    const start = boat.group.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+    const velocity = navalVelocityFor(start, militaryPosition(target));
+    spawnArtilleryShell(start, velocity, boat.team, null, 0.18, true);
+    playSoundEffect('fire');
+    return true;
+  }
+
+  function spawnTracer(start, end, color) {
+    const geometry = new THREE.BufferGeometry().setFromPoints([start.clone(), end.clone()]);
+    const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+    const line = new THREE.Line(geometry, material);
+    scene.add(line);
+    airTracers.push({ line, age: 0, life: 0.18 });
+  }
+
+  function updateAirTracers(dt) {
+    for (let index = airTracers.length - 1; index >= 0; index -= 1) {
+      const tracer = airTracers[index];
+      tracer.age += dt;
+      tracer.line.material.opacity = Math.max(0, 0.9 * (1 - tracer.age / tracer.life));
+      if (tracer.age >= tracer.life) {
+        scene.remove(tracer.line);
+        tracer.line.geometry.dispose();
+        tracer.line.material.dispose();
+        airTracers.splice(index, 1);
+      }
+    }
+  }
+
+  function disableMilitary(unit) {
+    if (unit.disabled) return;
+    unit.disabled = true;
+    unit.health = 0;
+    if (unit.kind === 'plane') {
+      spawnEffect(unit.group.position.clone(), 1.1);
+      scene.remove(unit.group);
+    } else {
+      unit.group.rotation.z = unit.kind === 'boat' ? 0.14 : 1;
+      spawnEffect(militaryPosition(unit), 1.2);
+    }
+    playSoundEffect('explosion');
+    updateMilitaryHUD();
+  }
+
+  function damageMilitary(unit, amount, playerCaused = false) {
+    if (!unit || unit.disabled || amount <= 0) return false;
+    unit.health = Math.max(0, unit.health - amount);
+    if (unit.health <= 0) {
+      disableMilitary(unit);
+      if (playerCaused) setStatus(`${unit.label} disabled.`);
+      return true;
+    }
+    updateMilitaryHUD();
+    return false;
+  }
+
+  function nearestPlaneTarget(plane, targets) {
+    let nearest = null;
+    let nearestDistance = Infinity;
+    for (const target of targets) {
+      const distance = plane.group.position.distanceToSquared(militaryPosition(target));
+      if (distance < nearestDistance) {
+        nearest = target;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
+  function choosePlaneTarget(plane) {
+    const enemyPlanes = planes.filter((target) => target.team !== plane.team && !target.disabled);
+    if (enemyPlanes.length > 0) return nearestPlaneTarget(plane, enemyPlanes);
+    const enemyFlak = flakGuns.find((target) => target.team !== plane.team && !target.disabled);
+    if (enemyFlak) return enemyFlak;
+    const enemyBoat = navalUnits.find((target) => target.team !== plane.team && !target.disabled);
+    if (enemyBoat) return enemyBoat;
+    const enemyTanks = activeTanks().filter((target) => target.team !== plane.team && target.health > 0);
+    return nearestPlaneTarget(plane, enemyTanks);
+  }
+
+  function firePlaneWeapon(plane, target) {
+    if (!target || target.disabled || (allTanks.includes(target) && target.health <= 0)) return false;
+    const start = plane.group.position.clone();
+    const end = militaryPosition(target);
+    spawnTracer(start, end, plane.team === 'player' ? 0x8fd6d0 : 0xf0b29a);
+    const factor = plane.team === 'enemy' ? 1.25 : 1;
+    let damage = (plane.team === 'enemy' ? 8 : 6) * factor;
+    if (target.kind === 'plane') damage *= 0.75;
+    else if (allTanks.includes(target)) damage *= 0.4;
+    else damage *= 0.65;
+    if (allTanks.includes(target)) damageTank(target, damage);
+    else damageMilitary(target, damage, false);
+    playSoundEffect('air');
+    return true;
+  }
+
+  function updatePlanes(dt) {
+    for (const plane of planes) {
+      if (plane.disabled || phase === 'start' || phase === 'gameover') continue;
+      plane.fireCooldown -= dt;
+      if (!plane.target || plane.target.disabled || (allTanks.includes(plane.target) && plane.target.health <= 0)) {
+        plane.target = choosePlaneTarget(plane);
+      }
+      const target = plane.target;
+      if (!target) continue;
+      const targetPosition = militaryPosition(target);
+      const position = plane.group.position;
+      const dx = targetPosition.x - position.x;
+      const dz = targetPosition.z - position.z;
+      const distance = Math.hypot(dx, dz);
+      const desiredHeading = Math.atan2(-dz, dx);
+      let error = desiredHeading - THREE.MathUtils.degToRad(plane.heading);
+      error = Math.atan2(Math.sin(error), Math.cos(error));
+      plane.heading += THREE.MathUtils.radToDeg(clamp(error, -1.4 * dt, 1.4 * dt));
+      if (distance < 5) plane.heading += dt * 35;
+      const speed = plane.team === 'enemy' ? 6.4 : 5.6;
+      if (distance > 4) {
+        const heading = THREE.MathUtils.degToRad(plane.heading);
+        position.x += Math.cos(heading) * speed * dt;
+        position.z -= Math.sin(heading) * speed * dt;
+      }
+      const desiredY = target.kind === 'plane' ? Math.max(12, targetPosition.y) : 10 + Math.sin(elapsed + plane.fireCooldown) * 1.5;
+      position.y += clamp(desiredY - position.y, -2.2 * dt, 2.2 * dt);
+      position.x = clamp(position.x, -68, 68);
+      position.z = clamp(position.z, -68, 68);
+      plane.group.rotation.y = THREE.MathUtils.degToRad(plane.heading);
+      plane.group.rotation.z = Math.sin(elapsed * 3 + plane.fireCooldown) * 0.08;
+      if (distance < 26 && plane.fireCooldown <= 0) {
+        firePlaneWeapon(plane, target);
+        plane.fireCooldown = plane.team === 'enemy' ? 1.1 : 1.45;
+      }
+    }
+  }
+
+  function fireFlak(flak, plane) {
+    if (flak.disabled || plane.disabled) return false;
+    spawnTracer(militaryPosition(flak), militaryPosition(plane), flak.team === 'player' ? 0x8fd6d0 : 0xf0b29a);
+    damageMilitary(plane, flak.team === 'enemy' ? 15 : 12, false);
+    playSoundEffect('flak');
+    return true;
+  }
+
+  function updateFlak(dt) {
+    for (const flak of flakGuns) {
+      if (flak.disabled || phase === 'start' || phase === 'gameover') continue;
+      flak.cooldown -= dt;
+      const targets = planes.filter((plane) => plane.team !== flak.team && !plane.disabled
+        && flak.group.position.distanceTo(plane.group.position) < 45);
+      const target = nearestPlaneTarget(flak, targets);
+      if (!target) continue;
+      const targetPosition = militaryPosition(target);
+      flak.group.rotation.y = Math.atan2(-(targetPosition.z - flak.group.position.z), targetPosition.x - flak.group.position.x);
+      if (flak.cooldown <= 0) {
+        fireFlak(flak, target);
+        flak.cooldown = flak.team === 'enemy' ? 0.85 : 1.15;
+      }
+    }
+  }
+
+  function updateBoats(dt) {
+    for (const boat of navalUnits) {
+      if (boat.disabled || phase === 'gameover') continue;
+      boat.t += dt * boat.speed * (phase === 'start' ? 0.35 : 1);
+      positionBoat(boat);
+      if (phase === 'start') continue;
+      boat.fireCooldown -= dt;
+      boat.launchCooldown -= dt;
+      if (boat.fireCooldown <= 0) {
+        fireNavalArtillery(boat);
+        boat.fireCooldown = boat.team === 'enemy' ? 5 : 7;
+      }
+      if (boat.launchCooldown <= 0) {
+        launchPlane(boat);
+        boat.launchCooldown = boat.team === 'enemy' ? 8 : 11;
+      }
+    }
+  }
+
+  function updateMilitaryHUD() {
+    const status = (unit) => !unit ? 'missing' : unit.disabled ? 'disabled' : unit.health < 50 ? 'damaged' : 'ready';
+    const playerBoat = navalUnits.find((unit) => unit.team === 'player');
+    const enemyBoat = navalUnits.find((unit) => unit.team === 'enemy');
+    const playerFlak = flakGuns.find((unit) => unit.team === 'player');
+    const enemyFlak = flakGuns.find((unit) => unit.team === 'enemy');
+    if (playerMilitaryStatus) playerMilitaryStatus.textContent = `Your carrier ${status(playerBoat)}, flak ${status(playerFlak)}`;
+    if (enemyMilitaryStatus) enemyMilitaryStatus.textContent = `Enemy carrier ${status(enemyBoat)}, flak ${status(enemyFlak)}`;
+    if (airStatus) airStatus.textContent = `Planes ${activePlanes('player').length} vs ${activePlanes('enemy').length}`;
+  }
+
+  function updateMilitary(dt) {
+    updateBoats(dt);
+    updatePlanes(dt);
+    updateFlak(dt);
+    for (let index = planes.length - 1; index >= 0; index -= 1) {
+      if (!planes[index].disabled) continue;
+      scene.remove(planes[index].group);
+      disposeMilitaryGroup(planes[index].group);
+      planes.splice(index, 1);
+    }
+    updateAirTracers(dt);
+    if (cursorMilitaryTarget) {
+      if (cursorMilitaryTarget.disabled || !playerCanAct()) {
+        cursorMilitaryTarget = null;
+        targetMarker.visible = false;
+      } else {
+        showTarget(militaryPosition(cursorMilitaryTarget));
+      }
+    }
+    updateMilitaryHUD();
+    if (phase !== 'start' && phase !== 'gameover'
+      && (livingTanksOnTeam('player').length === 0 || livingTanksOnTeam('enemy').length === 0)) {
+      finishGame();
+    }
+  }
+
+  function disposeMilitaryGroup(group) {
+    const geometries = new Set();
+    const materials = new Set();
+    group.traverse((item) => {
+      if (!item.isMesh) return;
+      geometries.add(item.geometry);
+      materials.add(item.material);
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+  }
+
+  function clearMilitary() {
+    for (const unit of militaryUnits()) {
+      scene.remove(unit.group);
+      disposeMilitaryGroup(unit.group);
+    }
+    navalUnits.length = 0;
+    flakGuns.length = 0;
+    planes.length = 0;
+    for (const tracer of airTracers) {
+      scene.remove(tracer.line);
+      tracer.line.geometry.dispose();
+      tracer.line.material.dispose();
+    }
+    airTracers.length = 0;
+    cursorMilitaryTarget = null;
+  }
+
+  function createMilitary() {
+    clearMilitary();
+    createBoat('player');
+    createBoat('enemy');
+    createFlakCannon('player');
+    createFlakCannon('enemy');
+    if (phase !== 'start') {
+      for (const boat of navalUnits) launchPlane(boat);
+    }
+    updateMilitaryHUD();
+  }
+
   function resetMatch(showStart = true) {
     silenceTrackAudio();
+    clearSoldier();
+    clearWrecks();
+    clearMilitary();
     clearProjectiles();
     clearEffects();
     clearDrivingSmoke();
@@ -59294,6 +60633,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     startScreen.hidden = !showStart;
     createEntities();
     createFlowers();
+    createMilitary();
     if (!showStart) {
       for (const tank of activeTanks()) {
         if (!tank.isPlayer) planTankMovement(tank);
@@ -59321,6 +60661,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     resetMatch(false);
     startScreen.hidden = true;
     phase = 'aim';
+    stopMusic();
     ensureAudio();
     updateHUD();
   }
@@ -59404,6 +60745,198 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       assert(teamBattle.filter((tank) => tank.isPlayer).length === 1, 'Expected one player-controlled tank');
     });
 
+    test('Naval and air rosters are present', () => {
+      assert(navalUnits.length === 2, 'Expected one carrier boat per side');
+      assert(flakGuns.length === 2, 'Expected one flak cannon per side');
+      assert(navalUnits.every((unit) => unit.kind === 'boat'), 'Expected carrier boat units');
+      assert(flakGuns.every((unit) => unit.kind === 'flak'), 'Expected flak cannon units');
+      assert(new Set(navalUnits.map((unit) => unit.team)).size === 2, 'Expected both sides to have a carrier');
+    });
+
+    test('Carrier artillery compensates for wind and deals reduced damage', () => {
+      const oldWind = wind;
+      try {
+        wind = { x: 2, z: 0 };
+        const velocity = navalVelocityFor(new THREE.Vector3(0, 0, 0), new THREE.Vector3(20, 0, 0));
+        closeEnough(velocity.x, 8);
+        closeEnough(velocity.y, 9.8);
+        closeEnough(shotDamageScale({ naval: true }), NAVAL_DAMAGE_SCALE);
+        closeEnough(shotDamageScale({ naval: false }), 1);
+      } finally {
+        wind = oldWind;
+      }
+    });
+
+    test('Disabled carriers stop artillery and plane launches', () => {
+      const boat = navalUnits.find((unit) => unit.team === 'player');
+      const oldPhase = phase;
+      const oldStatus = statusMessage.textContent;
+      const oldEffects = effects.length;
+      const oldBoat = { health: boat.health, disabled: boat.disabled, rotationZ: boat.group.rotation.z };
+      try {
+        phase = 'aim';
+        boat.disabled = false;
+        boat.health = 100;
+        damageMilitary(boat, 1000, true);
+        assert(boat.disabled, 'Expected carrier destruction to disable it');
+        assert(!fireNavalArtillery(boat), 'Expected disabled carrier artillery to stop');
+        assert(launchPlane(boat) === null, 'Expected disabled carrier to stop plane launches');
+      } finally {
+        phase = oldPhase;
+        boat.health = oldBoat.health;
+        boat.disabled = oldBoat.disabled;
+        boat.group.rotation.z = oldBoat.rotationZ;
+        statusMessage.textContent = oldStatus;
+        while (effects.length > oldEffects) disposeEffect(effects.pop());
+        updateMilitaryHUD();
+      }
+    });
+
+    test('Aircraft target each other and flak can be disabled', () => {
+      const oldPlanes = planes.splice(0, planes.length);
+      const oldPhase = phase;
+      const oldStatus = statusMessage.textContent;
+      const oldEffects = effects.length;
+      const oldTracers = airTracers.length;
+      const flak = flakGuns.find((unit) => unit.team === 'player');
+      const oldFlak = { health: flak.health, disabled: flak.disabled, rotationZ: flak.group.rotation.z, cooldown: flak.cooldown };
+      const temporaryPlanes = [];
+      const makePlane = (team) => {
+        const plane = {
+          kind: 'plane',
+          team,
+          group: buildPlane(team),
+          health: 45,
+          maxHealth: 45,
+          disabled: false,
+          radius: 1.1,
+          label: team === 'player' ? 'Your plane' : 'Enemy plane',
+          heading: team === 'player' ? 0 : 180,
+          fireCooldown: 1,
+          target: null,
+        };
+        plane.group.position.set(team === 'player' ? -5 : 5, 12, 0);
+        temporaryPlanes.push(plane);
+        registerMilitary(plane);
+        planes.push(plane);
+        return plane;
+      };
+      try {
+        phase = 'aim';
+        flak.disabled = false;
+        flak.health = 60;
+        const playerPlane = makePlane('player');
+        const enemyPlane = makePlane('enemy');
+        assert(choosePlaneTarget(playerPlane) === enemyPlane, 'Expected player plane to target enemy plane');
+        assert(choosePlaneTarget(enemyPlane) === playerPlane, 'Expected enemy plane to target player plane');
+        fireFlak(flak, enemyPlane);
+        assert(enemyPlane.health < 45, 'Expected flak to damage an enemy plane');
+        damageMilitary(flak, 1000, true);
+        assert(flak.disabled, 'Expected flak destruction to disable it');
+      } finally {
+        for (const plane of temporaryPlanes) {
+          scene.remove(plane.group);
+          disposeMilitaryGroup(plane.group);
+        }
+        planes.length = 0;
+        planes.push(...oldPlanes);
+        flak.health = oldFlak.health;
+        flak.disabled = oldFlak.disabled;
+        flak.group.rotation.z = oldFlak.rotationZ;
+        flak.cooldown = oldFlak.cooldown;
+        phase = oldPhase;
+        statusMessage.textContent = oldStatus;
+        while (airTracers.length > oldTracers) {
+          const tracer = airTracers.pop();
+          scene.remove(tracer.line);
+          tracer.line.geometry.dispose();
+          tracer.line.material.dispose();
+        }
+        while (effects.length > oldEffects) disposeEffect(effects.pop());
+        updateMilitaryHUD();
+      }
+    });
+
+    test('Destroyed player tank spawns a controllable white-flag soldier', () => {
+      const oldMode = gameMode;
+      const oldPhase = phase;
+      const oldPlayer = {
+        health: player.health,
+        x: player.x,
+        z: player.z,
+        heading: player.heading,
+        visible: player.group.visible,
+        driveSpeed: player.driveSpeed,
+        driveTarget: player.driveTarget ? { ...player.driveTarget } : null,
+      };
+      const oldSoldier = playerSoldier;
+      const oldDriveTarget = driveTarget;
+      const oldMarkerVisible = driveMarker.visible;
+      const oldCharging = charging;
+      const oldCursorAimActive = cursorAimActive;
+      const oldCharge = charge;
+      const oldTrajectoryVisible = trajectory.visible;
+      const oldTargetVisible = targetMarker.visible;
+      const oldStatus = statusMessage.textContent;
+      if (oldSoldier) {
+        scene.remove(oldSoldier.group);
+        playerSoldier = null;
+      }
+      try {
+        gameMode = '5v5';
+        phase = 'aim';
+        player.health = 100;
+        player.group.visible = true;
+        damageTank(player, 100);
+        assert(playerSoldier && playerSoldier.group.visible, 'Expected a soldier after tank destruction');
+        assert(playerSoldier.group.userData.soldier.flag.material.color.getHex() === 0xffffff, 'Expected a white flag');
+        assert(soldierCanAct(), 'Expected soldier movement while the match is active');
+        const startX = playerSoldier.x;
+        const startZ = playerSoldier.z;
+        let moved = false;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nextX = startX + dx * 0.65;
+          const nextZ = startZ + dz * 0.65;
+          if (!canMoveBetween(terrain.heightmap, startX, startZ, nextX, nextZ)) continue;
+          playerSoldier.heading = THREE.MathUtils.radToDeg(Math.atan2(-dz, dx));
+          movePlayer(1, 0);
+          moved = true;
+          break;
+        }
+        assert(moved && Math.hypot(playerSoldier.x - startX, playerSoldier.z - startZ) > 0.1, 'Expected the soldier to walk');
+        phase = 'gameover';
+        assert(!soldierCanAct(), 'Expected soldier movement to stop at game over');
+      } finally {
+        removeWreck(player);
+        if (playerSoldier) {
+          scene.remove(playerSoldier.group);
+          playerSoldier = null;
+        }
+        if (oldSoldier) {
+          scene.add(oldSoldier.group);
+          playerSoldier = oldSoldier;
+        }
+        gameMode = oldMode;
+        phase = oldPhase;
+        player.health = oldPlayer.health;
+        player.x = oldPlayer.x;
+        player.z = oldPlayer.z;
+        player.heading = oldPlayer.heading;
+        player.group.visible = oldPlayer.visible;
+        player.driveSpeed = oldPlayer.driveSpeed;
+        player.driveTarget = oldPlayer.driveTarget;
+        driveTarget = oldDriveTarget;
+        driveMarker.visible = oldMarkerVisible;
+        charging = oldCharging;
+        cursorAimActive = oldCursorAimActive;
+        charge = oldCharge;
+        trajectory.visible = oldTrajectoryVisible;
+        targetMarker.visible = oldTargetVisible;
+        statusMessage.textContent = oldStatus;
+        updateHUD();
+      }
+    });
+
     test('Compact health bars track health', () => {
       const oldMode = gameMode;
       const oldPlayerHealth = player.health;
@@ -59460,6 +60993,153 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
     });
 
+    test('Splat sound uses noise and low tones', () => {
+      const oldAudioContext = audioContext;
+      const oldSfxGain = sfxGain;
+      const oldNoiseBuffer = noiseBuffer;
+      const oldFirstFrame = firstFrame;
+      const oldSfxEnabled = sfxEnabled;
+      const oldEffectTone = effectTone;
+      const oldEffectNoise = effectNoise;
+      const tones = [];
+      const noises = [];
+      try {
+        audioContext = { currentTime: 0 };
+        sfxGain = {};
+        noiseBuffer = {};
+        firstFrame = false;
+        sfxEnabled = true;
+        effectTone = (...args) => tones.push(args);
+        effectNoise = (...args) => noises.push(args);
+        playSoundEffect('splat');
+        assert(noises.length === 1, 'Expected splat noise');
+        assert(tones.length === 2, 'Expected two splat tones');
+        assert(tones[0][0] === 110, 'Expected a low splat tone');
+      } finally {
+        audioContext = oldAudioContext;
+        sfxGain = oldSfxGain;
+        noiseBuffer = oldNoiseBuffer;
+        firstFrame = oldFirstFrame;
+        sfxEnabled = oldSfxEnabled;
+        effectTone = oldEffectTone;
+        effectNoise = oldEffectNoise;
+      }
+    });
+
+    test('March music uses 132 BPM and an eight-bar D-minor phrase', () => {
+      closeEnough(musicTempo, 132);
+      closeEnough(musicStepDuration, 60 / 132 / 2);
+      assert(musicPhraseBars === 8, 'Expected eight bars in the music phrase');
+      assert(musicPhraseSteps === 64, 'Expected sixty-four eighth-note steps in the phrase');
+      assert(musicLeadPattern.length === musicPhraseBars, 'Expected one lead pattern per bar');
+      assert(musicLeadPattern.every((bar) => bar.length === musicStepsPerBar), 'Expected eight lead steps per bar');
+      assert(musicChordProgression.length === musicPhraseBars, 'Expected one chord per bar');
+      assert(musicChordProgression[0].bass % 12 === 2, 'Expected the phrase to start on D');
+      assert(musicChordProgression[7].bass % 12 === 9, 'Expected the final bar to use the A dominant');
+    });
+
+    test('March pattern includes drums and a final snare roll', () => {
+      const opening = musicEventsForStep(0);
+      for (const type of ['pad', 'bass', 'brass', 'kick']) {
+        assert(opening.some((event) => event.type === type), `Expected ${type} in the opening step`);
+      }
+      assert(musicEventsForStep(2).some((event) => event.type === 'snare'), 'Expected a march snare on beat two');
+      const roll = [];
+      for (let step = 60; step < musicPhraseSteps; step += 1) {
+        roll.push(...musicEventsForStep(step).filter((event) => event.type === 'snare'));
+      }
+      assert(roll.length === 8, `Expected eight final-roll hits, received ${roll.length}`);
+      assert(roll.every((event) => event.offset === 0 || event.offset === 0.5), 'Expected sixteenth-note roll spacing');
+      assert(roll[roll.length - 1].volume > roll[0].volume, 'Expected the final roll to crescendo');
+    });
+
+    test('Music and SFX buses have independent gains and a shared limiter', () => {
+      const oldMusicEnabled = musicEnabled;
+      const oldSfxEnabled = sfxEnabled;
+      const makeNode = (kind) => ({
+        kind,
+        connections: [],
+        gain: { value: 1 },
+        threshold: { value: 0 },
+        knee: { value: 0 },
+        ratio: { value: 1 },
+        attack: { value: 0 },
+        release: { value: 0 },
+        connect(destination) {
+          this.connections.push(destination);
+          return destination;
+        },
+      });
+      const context = {
+        destination: makeNode('destination'),
+        createGain: () => makeNode('gain'),
+        createDynamicsCompressor: () => makeNode('compressor'),
+      };
+      try {
+        musicEnabled = true;
+        sfxEnabled = false;
+        const graph = createAudioGraph(context);
+        assert(graph.music.gain.value === MUSIC_BUS_LEVEL, 'Expected the music bus to be enabled');
+        assert(graph.sfx.gain.value === 0, 'Expected the SFX bus to be muted independently');
+        assert(graph.music.connections[0] === graph.compressor, 'Expected music to enter the compressor');
+        assert(graph.sfx.connections[0] === graph.limiter, 'Expected SFX to enter the limiter');
+        assert(graph.compressor.connections[0] === graph.limiter, 'Expected the compressor to feed the limiter');
+        assert(graph.limiter.connections[0] === context.destination, 'Expected the limiter to feed the destination');
+        assert(graph.compressor.ratio.value === 3, 'Expected gentle music compression');
+        assert(graph.limiter.ratio.value >= 12, 'Expected a fast safety limiter');
+        musicEnabled = false;
+        sfxEnabled = true;
+        const reversed = createAudioGraph(context);
+        assert(reversed.music.gain.value === 0, 'Expected the music bus to be muted independently');
+        assert(reversed.sfx.gain.value === SFX_BUS_LEVEL, 'Expected the SFX bus to be enabled');
+      } finally {
+        musicEnabled = oldMusicEnabled;
+        sfxEnabled = oldSfxEnabled;
+      }
+    });
+
+    test('Stopping music stops tracked voices and rewinds the phrase', () => {
+      const oldAudioContext = audioContext;
+      const oldMasterGain = masterGain;
+      const oldMusicTimer = musicTimer;
+      const oldMusicStarted = musicStarted;
+      const oldNextNoteTime = nextNoteTime;
+      const oldMusicStep = musicStep;
+      const oldVoices = [...musicVoices];
+      let stopped = false;
+      let disconnected = false;
+      const source = {
+        stop() { stopped = true; },
+        disconnect() { disconnected = true; },
+      };
+      const voice = { sources: [source], nodes: new Set([source]), remaining: 1 };
+      try {
+        musicVoices.clear();
+        musicVoices.add(voice);
+        audioContext = { currentTime: 0 };
+        masterGain = { gain: { value: 1 } };
+        musicTimer = null;
+        musicStarted = true;
+        musicStep = 19;
+        nextNoteTime = 3;
+        stopMusic();
+        assert(stopped, 'Expected a tracked music source to stop');
+        assert(disconnected, 'Expected a stopped music source to disconnect');
+        assert(musicVoices.size === 0, 'Expected tracked music voices to be cleared');
+        assert(musicStep === 0 && nextNoteTime === 0, 'Expected the phrase to rewind');
+        assert(!musicStarted, 'Expected the music scheduler to stop');
+      } finally {
+        musicVoices.clear();
+        for (const oldVoice of oldVoices) musicVoices.add(oldVoice);
+        audioContext = oldAudioContext;
+        masterGain = oldMasterGain;
+        musicTimer = oldMusicTimer;
+        musicStarted = oldMusicStarted;
+        nextNoteTime = oldNextNoteTime;
+        musicStep = oldMusicStep;
+      }
+    });
+
     test('Team spawn points are on land', () => {
       for (const tank of allTanks) {
         const spawn = tankSpawn(tank);
@@ -59488,10 +61168,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     });
 
     test('Flammable entities burn and leave rubble', () => {
-      const testEntity = addEntity('tree', 0, 0);
+      const testEntity = addEntity('bush', 0, 0);
       try {
         igniteEntity(testEntity);
-        assert(testEntity.burning && testEntity.fire.visible, 'Expected the tree to burn');
+        assert(testEntity.burning && testEntity.fire.visible, 'Expected the bush to burn');
         testEntity.health = 1;
         damageEntity(testEntity, 2, false, true, testEntity.group.position.clone());
         assert(testEntity.dead && testEntity.rubble, 'Expected destruction and rubble');
@@ -59499,6 +61179,84 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         scene.remove(testEntity.group);
         if (testEntity.rubble) scene.remove(testEntity.rubble);
         entities = entities.filter((entity) => entity !== testEntity);
+      }
+    });
+
+    test('Burning trees leave a crushable smouldering stump', () => {
+      const testX = WORLD_HALF - 1;
+      const testZ = WORLD_HALF - 1;
+      const oldPhase = phase;
+      const tree = addEntity('tree', testX, testZ);
+      try {
+        igniteEntity(tree);
+        destroyEntity(tree);
+        assert(tree.smouldering && !tree.dead, 'Expected a smouldering stump instead of a hidden tree');
+        assert(!tree.group.userData.tree.crown.visible, 'Expected the tree crown to burn away');
+        assert(tree.group.userData.tree.trunk.visible && tree.smoke.visible, 'Expected a visible stump and smoke');
+        phase = 'aim';
+        crushEntitiesAt({ x: testX, z: testZ, heading: 0, health: 100, driveSpeed: 1 });
+        assert(tree.crushed, 'Expected tank contact to crush the stump');
+        updateEntityCrush(tree, tree.crushDuration);
+        assert(tree.dead && tree.state === 'crushed' && tree.group.visible, 'Expected flattened stump remains');
+      } finally {
+        phase = oldPhase;
+        scene.remove(tree.group);
+        if (tree.rubble) scene.remove(tree.rubble);
+        entities = entities.filter((entity) => entity !== tree);
+      }
+    });
+
+    test('Destroyed tanks keep their colors and burn with smoke', () => {
+      const testTank = makeTank(0x123456, 0xabcdef, 'enemy', false, 99);
+      const originalColors = new Map();
+      testTank.group.traverse((item) => {
+        if (item.isMesh && item.material.color) originalColors.set(item, item.material.color.getHex());
+      });
+      try {
+        damageTank(testTank, 100);
+        assert(testTank.group.visible && testTank.wreck, 'Expected a visible wreck');
+        assert(testTank.wreck.fire.visible, 'Expected the wreck to be on fire');
+        assert(testTank.wreck.marker?.visible && testTank.wreck.marker.material.map, 'Expected a visible wreck marker');
+        assert(testTank.group.rotation.z > 0.15, 'Expected a clearly tilted wreck');
+        updateWrecks(0.3);
+        assert(testTank.wreck.smoke.visible, 'Expected a smoke column after the wreck burns');
+        assert(testTank.wreck.smoke.children.length >= 4, 'Expected multiple smoke puffs');
+        for (const [mesh, color] of originalColors) {
+          assert(mesh.material.color.getHex() === color, 'Expected original tank colors to be preserved');
+        }
+      } finally {
+        removeWreck(testTank);
+        scene.remove(testTank.group);
+        scene.remove(testTank.driveMarker);
+      }
+    });
+
+    test('Phone smoke effects stay capped', () => {
+      const oldCompact = compactView;
+      const oldRandomSeed = randomSeed;
+      const oldDriving = drivingSmoke.splice(0, drivingSmoke.length);
+      const oldEffects = effects.splice(0, effects.length);
+      const testTank = makeTank(0x123456, 0xabcdef, 'enemy', false, 99);
+      try {
+        compactView = true;
+        for (let index = 0; index < 40; index += 1) spawnDrivingSmoke(testTank);
+        assert(drivingSmoke.length <= 24, 'Expected phone driving smoke to stay capped');
+        for (let index = 0; index < 12; index += 1) spawnEffect(new THREE.Vector3(0, 2, 0), 2);
+        assert(effects.length <= 8, 'Expected phone explosion effects to stay capped');
+      } finally {
+        for (const puff of drivingSmoke) {
+          scene.remove(puff.mesh);
+          puff.mesh.material.dispose();
+        }
+        drivingSmoke.length = 0;
+        drivingSmoke.push(...oldDriving);
+        for (const effect of effects) disposeEffect(effect);
+        effects.length = 0;
+        effects.push(...oldEffects);
+        compactView = oldCompact;
+        randomSeed = oldRandomSeed;
+        scene.remove(testTank.group);
+        scene.remove(testTank.driveMarker);
       }
     });
 
@@ -59653,6 +61411,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           assert(entity.dead && entity.state === 'crushed', `Expected ${entity.type} to finish crushing`);
           assert(entity.group.visible, `Expected ${entity.type} remains to stay visible`);
           assert(entity.group.scale.y < 0.3, `Expected ${entity.type} to be flattened`);
+          if (entity.animal) {
+            const parts = entity.group.userData[entity.type];
+            assert(parts.legs.some((leg, index) => leg.position.distanceTo(entity.crushLegBases[index].position) > 0.1), `Expected ${entity.type} feet to splay outward`);
+          }
         }
       } finally {
         phase = oldPhase;
@@ -59849,10 +61611,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       updateEntities(dt);
       updateScorchMarks();
       updateTankEffects(dt);
+      updateWrecks(dt);
       updateTrajectory();
     } else {
       trajectory.visible = false;
     }
+    updateMilitary(dt);
     updateFlowers(Math.min(realDt, 0.2));
     updateTimeDisplay();
     updateBirds();
@@ -59902,6 +61666,15 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         reloadRemaining: tank.reloadRemaining,
       })),
       playerHealth: player.health,
+      soldier: playerSoldier ? {
+        x: playerSoldier.x,
+        z: playerSoldier.z,
+        heading: playerSoldier.heading,
+        target: playerSoldier.target ? { ...playerSoldier.target } : null,
+        active: soldierCanAct(),
+        visible: playerSoldier.group.visible,
+        flagColor: playerSoldier.group.userData.soldier.flag.material.color.getHex(),
+      } : null,
       enemyHealth: enemy.health,
       playerX: player.x,
       playerZ: player.z,
@@ -59926,6 +61699,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       enemyDriveTarget: enemy.driveTarget ? { ...enemy.driveTarget } : null,
       driveSpeed: player.driveSpeed,
       enemyDriveSpeed: enemy.driveSpeed,
+      cameraRadius,
       cursorAimActive,
       cursorAimPower,
       angleDegrees,
@@ -59986,7 +61760,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     },
     driveTo: (x, z) => {
       setDriveTarget({ x: Number(x), z: Number(z) });
-      return driveTarget ? { ...driveTarget } : null;
+      const target = soldierCanAct() ? playerSoldier.target : driveTarget;
+      return target ? { ...target } : null;
     },
     aimAt: (x, y, z) => {
       aimTurretAt(new THREE.Vector3(Number(x), Number(y), Number(z)));

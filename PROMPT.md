@@ -6,7 +6,7 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 
 ## Refinements
 
-- Raised music and sound-effect gain and added layered procedural music.
+- Added layered procedural march music at 132 BPM with an eight-bar D-minor phrase, brass, bass, pads, drums, and a final snare roll. Added independent music and SFX buses, a shared limiter, tracked voice cleanup, and phrase rewind when music stops.
 - Enlarged and randomized the island with more trees, rocks, bushes, houses, cows, and sheep.
 - Simplified the HUD and added scoring for direct hits, splash damage, and tank destruction.
 - Added explosion sparks, a bright flash, two shockwaves, smoke, and debris.
@@ -33,7 +33,18 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 - Added tank wheel hubs, side armor, headlights, exhaust pipes, turret markings, and antenna details while preserving the existing hitboxes.
 - Reused house window assemblies and improved houses with roof trim, porches, and window boxes. Improved farm fields with planted rows, furrows, side fencing, and a water trough.
 - Added destructible boulders along river and lake-outlet channels, plus decorative shells on dry coastal beaches that do not affect shots or scoring.
-- Added tank-contact cartoon crushing for trees, houses, bushes, cows, and sheep. Trees creak and fall before flattening; houses, bushes, and animals compress into visible remains until Reset. Player-caused contact applies the civilian score penalty.
+- Added tank-contact cartoon crushing for trees, houses, bushes, cows, and sheep. Trees creak and fall before flattening; houses, bushes, and animals compress into visible remains until Reset. Animal feet splay farther outward, and player-caused contact plays a splat sound and applies the civilian score penalty.
+- Added a white-flag soldier when the player tank is destroyed. The soldier can be walked with pointer and keyboard controls while the match remains active, with firing disabled and movement locked at game over.
+- Added elevation-based rock and pale peak colors to high terrain without changing the driveable heightmap.
+- Destroyed tanks remain as tilted wrecks with their original colors, flames, and rising smoke columns. Reset removes the wrecks.
+- Burning trees burn down to smouldering stumps with smoke, and tank contact can crush the stumps into flattened remains.
+- Added one carrier boat per side with offshore movement, small artillery damage, and replacement plane launches.
+- Added plane-versus-plane air combat, attacks on enemy flak, carriers, and tanks, and side-specific flak defenses. Enemy units are more aggressive and deal more damage.
+- Added click and tap targeting for military units, plus destructible carriers, flak cannons, and planes. Carriers and flak remain disabled until Reset; destroyed planes can be replaced by their carrier.
+- Extended shell speed and added wind-compensated, lead-adjusted aiming for moving military targets.
+- Added two-finger pinch zoom and visible +/− camera controls for phone play. Pinch cancels an active drive or charge to prevent accidental actions.
+- Added visible procedural WRECK markers and stronger tilt with a drooped turret while preserving original tank colors.
+- Reduced phone smoke workload with capped driving and explosion particles, fewer wreck puffs, and throttled wreck-smoke updates.
 
 ## Publish scope
 

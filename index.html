@@ -1120,6 +1120,28 @@
         pointer-events: none;
       }
 
+      .status-health {
+        min-width: 110px;
+      }
+
+      .status-health-track {
+        height: 4px;
+        margin-top: 4px;
+        overflow: hidden;
+        background: rgb(213 223 210 / 18%);
+      }
+
+      .status-health-fill {
+        width: 100%;
+        height: 100%;
+        background: #f2c14e;
+        transition: width 220ms ease;
+      }
+
+      .status-health-fill.enemy {
+        background: #d66b55;
+      }
+
       .fire-control {
         top: auto;
         right: 28px;
@@ -1158,9 +1180,14 @@
           top: 8px;
           right: 8px;
           left: 8px;
-          gap: 6px;
+          flex-wrap: wrap;
+          gap: 5px;
           padding: 6px 8px;
           font-size: 0.62rem;
+        }
+
+        .status-health {
+          min-width: 70px;
         }
 
         .fire-control {
@@ -1182,6 +1209,7 @@
 
       @media (prefers-reduced-motion: reduce) {
         .health-fill,
+        .status-health-fill,
         #loading {
           transition: none;
         }
@@ -1208,8 +1236,14 @@
         </header>
 
         <div class="mobile-status" aria-label="Compact match status">
-          <span id="mobile-player-status">You 100 HP</span>
-          <span id="mobile-enemy-status">Enemy 100 HP</span>
+          <div class="status-health">
+            <span id="mobile-player-status">You 100 HP</span>
+            <div class="status-health-track"><div id="mobile-player-health-bar" class="status-health-fill"></div></div>
+          </div>
+          <div class="status-health">
+            <span id="mobile-enemy-status">Enemy 100 HP</span>
+            <div class="status-health-track"><div id="mobile-enemy-health-bar" class="status-health-fill enemy"></div></div>
+          </div>
           <span id="mobile-wind-status">Wind → 1.8</span>
           <span id="mobile-score-status">Score 0</span>
         </div>
@@ -54453,6 +54487,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   const startModeButtons = [...document.querySelectorAll('.start-mode')];
   const mobilePlayerStatus = document.querySelector('#mobile-player-status');
   const mobileEnemyStatus = document.querySelector('#mobile-enemy-status');
+  const mobilePlayerHealthBar = document.querySelector('#mobile-player-health-bar');
+  const mobileEnemyHealthBar = document.querySelector('#mobile-enemy-health-bar');
   const mobileWindStatus = document.querySelector('#mobile-wind-status');
   const mobileScoreStatus = document.querySelector('#mobile-score-status');
   const fullscreenButton = document.querySelector('#fullscreen-button');
@@ -54485,6 +54521,92 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   function random() {
     randomSeed = (randomSeed * 16807) % 2147483647;
     return (randomSeed - 1) / 2147483646;
+  }
+
+  let layoutSeed = (Date.now() & 0x7fffffff) || 41;
+  let islandLayout = null;
+  const SPAWN_LANES = [0, -8, -4, 4, 8];
+
+  function layoutRandom() {
+    layoutSeed = (layoutSeed * 16807) % 2147483647;
+    return (layoutSeed - 1) / 2147483646;
+  }
+
+  function spawnLocation(team, index) {
+    const side = team === 'player' ? -1 : 1;
+    return {
+      x: side * (TANK_START_X - (index % 2) * 1.8),
+      z: SPAWN_LANES[index] || 0,
+    };
+  }
+
+  function createIslandLayout() {
+    let mountain = { x: 0, z: 0, radius: 7, height: 7 };
+    let lake = { x: 0, z: 18, radius: 3.5, waterLevel: 0.3 };
+    for (let attempt = 0; attempt < 48; attempt += 1) {
+      const mountainAngle = layoutRandom() * Math.PI * 2;
+      const mountainDistance = 1.3 + layoutRandom() * 2.2;
+      const candidateMountain = {
+        x: Math.cos(mountainAngle) * mountainDistance,
+        z: Math.sin(mountainAngle) * mountainDistance,
+        radius: 6.5 + layoutRandom() * 2,
+        height: 5.5 + layoutRandom() * 2,
+      };
+      const lakeAngle = layoutRandom() * Math.PI * 2;
+      const lakeDistance = 15 + layoutRandom() * 5;
+      const candidateLake = {
+        x: candidateMountain.x + Math.cos(lakeAngle) * lakeDistance,
+        z: candidateMountain.z + Math.sin(lakeAngle) * lakeDistance,
+        radius: 3 + layoutRandom() * 1.2,
+        waterLevel: 0.2 + layoutRandom() * 0.35,
+      };
+      const lakeFromCenter = Math.hypot(
+        candidateLake.x / (WORLD_HALF * 0.82),
+        candidateLake.z / (WORLD_HALF * 0.78),
+      );
+      const spawnPoints = [];
+      for (let index = 0; index < SPAWN_LANES.length; index += 1) {
+        spawnPoints.push(spawnLocation('player', index), spawnLocation('enemy', index));
+      }
+      const clearOfSpawns = spawnPoints.every((point) => (
+        Math.hypot(point.x - candidateMountain.x, point.z - candidateMountain.z) > candidateMountain.radius + 2
+        && Math.hypot(point.x - candidateLake.x, point.z - candidateLake.z) > candidateLake.radius + 2.5
+      ));
+      if (lakeFromCenter < 0.82 && clearOfSpawns) {
+        mountain = candidateMountain;
+        lake = candidateLake;
+        break;
+      }
+    }
+    const riverAngle = Math.atan2(mountain.z, mountain.x) + (layoutRandom() - 0.5) * 1.2;
+    const lakeOutletAngle = Math.atan2(lake.z, lake.x) + (layoutRandom() - 0.5) * 1.2;
+    const roads = [
+      [spawnLocation('player', 0), spawnLocation('enemy', 0)],
+      [spawnLocation('player', 1), spawnLocation('enemy', 3)],
+      [spawnLocation('player', 3), spawnLocation('enemy', 1)],
+    ].map(([startPoint, endPoint], index) => {
+      const start = new THREE.Vector3(startPoint.x, 0, startPoint.z);
+      const end = new THREE.Vector3(endPoint.x, 0, endPoint.z);
+      const middle = start.clone().lerp(end, 0.5);
+      const line = end.clone().sub(start).setY(0).normalize();
+      const side = new THREE.Vector3(-line.z, 0, line.x);
+      const lakeSide = Math.sign(side.dot(new THREE.Vector3(lake.x - middle.x, 0, lake.z - middle.z))) || 1;
+      const offset = (6 + layoutRandom() * 3) * -lakeSide * (index === 0 ? 1 : index === 1 ? 0.75 : -0.65);
+      middle.addScaledVector(side, offset);
+      middle.x = clamp(middle.x, -WORLD_HALF * 0.62, WORLD_HALF * 0.62);
+      middle.z = clamp(middle.z, -WORLD_HALF * 0.62, WORLD_HALF * 0.62);
+      const first = start.clone().lerp(middle, 0.55);
+      const second = middle.clone().lerp(end, 0.45);
+      return new THREE.CatmullRomCurve3([start, first, middle, second, end]);
+    });
+    islandLayout = {
+      mountain,
+      lake,
+      roads,
+      riverAngle,
+      lakeOutletAngle,
+      riverBend: (layoutRandom() - 0.5) * 2,
+    };
   }
 
   function clamp(value, minimum, maximum) {
@@ -54528,12 +54650,45 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const angle = Math.atan2(normalizedZ, normalizedX);
     const coastNoise = (smoothNoise(Math.cos(angle) * 2 + 10, Math.sin(angle) * 2 + 20) - 0.5) * 0.16;
     const distance = Math.sqrt(normalizedX * normalizedX + normalizedZ * normalizedZ) + coastNoise;
-    if (distance > 1) return BASE_HEIGHT;
+    if (distance > 1.08 || !islandLayout) return BASE_HEIGHT;
     const broadNoise = (smoothNoise(x * 0.16 + 30, z * 0.16 - 20) - 0.5) * 1.25;
     const detailNoise = (smoothNoise(x * 0.48 - 15, z * 0.48 + 30) - 0.5) * 0.4;
     const hill = Math.sin(x * 0.25 + z * 0.2) * 0.3;
-    if (Math.abs(z) < 1.25 && Math.abs(Math.abs(x) - TANK_START_X) < 1.45) return 2;
-    return Math.max(0, Math.floor(1.0 + (1 - distance) * 3.1 + broadNoise + detailNoise + hill));
+    let height = Math.max(0, Math.floor(1.0 + (1 - distance) * 3.1 + broadNoise + detailNoise + hill));
+    const mountain = islandLayout.mountain;
+    const mountainDistance = Math.hypot(x - mountain.x, z - mountain.z);
+    if (mountainDistance < mountain.radius) {
+      const falloff = Math.pow(1 - mountainDistance / mountain.radius, 1.3);
+      height = Math.max(height, Math.round(height + mountain.height * falloff));
+    }
+    const lake = islandLayout.lake;
+    const summitDistance = Math.hypot(x - mountain.x, z - mountain.z);
+    const summitRadius = mountain.radius * 0.32;
+    if (summitDistance < summitRadius) {
+      const summitFalloff = 1 - summitDistance / summitRadius;
+      height = Math.max(height, Math.round(mountain.height + 3 + summitFalloff * 2));
+    }
+    const lakeDistance = Math.hypot(x - lake.x, z - lake.z);
+    if (lakeDistance < lake.radius) {
+      const basinPosition = lakeDistance / lake.radius;
+      const bankHeight = Math.max(height, 1.5);
+      height = Math.round(-1.25 + (bankHeight + 1.25) * Math.pow(basinPosition, 1.7));
+    }
+    for (let index = 0; index < SPAWN_LANES.length; index += 1) {
+      for (const team of ['player', 'enemy']) {
+        const point = spawnLocation(team, index);
+        const spawnDistance = Math.hypot(x - point.x, z - point.z);
+        if (spawnDistance < 2.3) {
+          const padPosition = spawnDistance / 2.3;
+          height = Math.round(2 + (height - 2) * padPosition * padPosition);
+        }
+      }
+    }
+    if (distance > 0.84) {
+      const coastBlend = clamp((1.08 - distance) / 0.24, 0, 1);
+      height = Math.max(BASE_HEIGHT, Math.round(BASE_HEIGHT + (height - BASE_HEIGHT) * coastBlend));
+    }
+    return height;
   }
 
   class Heightmap {
@@ -54542,6 +54697,19 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       this.cell = cell;
       this.heights = new Float32Array(size * size);
       this.damage = new Float32Array(size * size);
+      this.road = new Float32Array(size * size);
+      this.water = new Float32Array(size * size);
+      this.channel = new Float32Array(size * size);
+      this.channelId = new Int32Array(size * size);
+      this.channelProgress = new Int32Array(size * size);
+      this.channelTangentX = new Float32Array(size * size);
+      this.channelTangentZ = new Float32Array(size * size);
+      this.floodable = new Float32Array(size * size);
+      this.depression = new Float32Array(size * size);
+      this.depressionDistance = new Int32Array(size * size);
+      this.flow = new Float32Array(size * size);
+      this.flowX = new Float32Array(size * size);
+      this.flowZ = new Float32Array(size * size);
       this.version = 0;
       for (let z = 0; z < size; z += 1) {
         for (let x = 0; x < size; x += 1) {
@@ -54550,6 +54718,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           this.heights[this.index(x, z)] = initialHeight(worldX, worldZ);
         }
       }
+      this.depressionDistance.fill(9999);
+      this.channelProgress.fill(-1);
     }
 
     index(x, z) {
@@ -54570,6 +54740,13 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       return this.heights[this.index(gridX, gridZ)];
     }
 
+    getRoad(x, z) {
+      const gridX = Math.round(x / this.cell + (this.size - 1) / 2);
+      const gridZ = Math.round(z / this.cell + (this.size - 1) / 2);
+      if (gridX < 0 || gridZ < 0 || gridX >= this.size || gridZ >= this.size) return 0;
+      return this.road[this.index(gridX, gridZ)];
+    }
+
     reset(initialHeight) {
       for (let z = 0; z < this.size; z += 1) {
         for (let x = 0; x < this.size; x += 1) {
@@ -54577,6 +54754,19 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           const coordinates = this.coordinates(x, z);
           this.heights[index] = initialHeight(coordinates.x, coordinates.z);
           this.damage[index] = 0;
+          this.road[index] = 0;
+          this.water[index] = 0;
+          this.channel[index] = 0;
+          this.channelId[index] = 0;
+          this.channelProgress[index] = -1;
+          this.channelTangentX[index] = 0;
+          this.channelTangentZ[index] = 0;
+          this.floodable[index] = 0;
+          this.depression[index] = 0;
+          this.depressionDistance[index] = 9999;
+          this.flow[index] = 0;
+          this.flowX[index] = 0;
+          this.flowZ[index] = 0;
         }
       }
       this.version += 1;
@@ -54600,12 +54790,25 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           const distance = Math.hypot(coordinates.x - center.x, coordinates.z - center.z);
           if (distance > radius) continue;
           const falloff = Math.pow(1 - distance / radius, 0.72);
+          this.floodable[index] = 1;
           const nextHeight = Math.max(BASE_HEIGHT, oldHeight - depth * falloff);
           if (nextHeight < oldHeight - 0.001) {
             this.heights[index] = nextHeight;
             this.damage[index] = Math.max(this.damage[index], falloff);
+            this.road[index] = Math.max(0, this.road[index] - falloff * 0.9);
             changed.push(index);
           }
+        }
+      }
+      for (const index of changed) {
+        const x = index % this.size;
+        const z = Math.floor(index / this.size);
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nextX = x + dx;
+          const nextZ = z + dz;
+          if (nextX < 0 || nextZ < 0 || nextX >= this.size || nextZ >= this.size) continue;
+          const neighbor = this.index(nextX, nextZ);
+          if (this.heights[neighbor] > BASE_HEIGHT) this.floodable[neighbor] = 1;
         }
       }
       if (changed.length > 0) this.version += 1;
@@ -54631,6 +54834,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       this.mesh.castShadow = false;
       this.mesh.receiveShadow = true;
       this.mesh.frustumCulled = false;
+      this.parent = parent;
+      this.edgeMaterial = new THREE.LineBasicMaterial({
+        color: 0x354b3d,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+      });
+      this.edgeMesh = null;
       if (parent) parent.add(this.mesh);
       this.rebuild();
     }
@@ -54678,13 +54889,20 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const topColor = new THREE.Color();
       const sideColor = new THREE.Color();
       const craterColor = new THREE.Color(0x554b40);
+      const dirtColor = new THREE.Color(0x9a7652);
+      const rockColor = new THREE.Color(0x7b8178);
+      const channelColor = new THREE.Color(0x596f68);
       const cornerCount = (this.size + 1) * (this.size + 1);
       this.cornerHeights = new Float32Array(cornerCount);
 
       for (let z = 0; z <= this.size; z += 1) {
         for (let x = 0; x <= this.size; x += 1) {
-          let heightSum = 0;
+          let landHeightSum = 0;
+          let channelHeightSum = 0;
+          let channelCount = 0;
           let damageSum = 0;
+          let roadSum = 0;
+          let channelWeight = 0;
           let landCount = 0;
           let sampleCount = 0;
           for (let offsetZ = -1; offsetZ <= 0; offsetZ += 1) {
@@ -54694,21 +54912,36 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
               if (cellX < 0 || cellZ < 0 || cellX >= this.size || cellZ >= this.size) continue;
               const cellIndex = this.heightmap.index(cellX, cellZ);
               const height = this.heightmap.heights[cellIndex];
-              heightSum += height;
               damageSum += this.heightmap.damage[cellIndex];
+              roadSum += this.heightmap.road[cellIndex];
+              if (this.heightmap.channel[cellIndex] > 0) {
+                channelWeight += this.heightmap.channel[cellIndex];
+                if (height > BASE_HEIGHT) {
+                  channelCount += 1;
+                  channelHeightSum += height;
+                }
+              }
               sampleCount += 1;
-              if (height > BASE_HEIGHT) landCount += 1;
+              if (height > BASE_HEIGHT) {
+                landCount += 1;
+                landHeightSum += height;
+              }
             }
           }
-          const averageHeight = sampleCount > 0 ? heightSum / sampleCount : BASE_HEIGHT;
-          const cornerHeight = Math.max(BASE_HEIGHT, Math.round(averageHeight * 2) / 2);
+          const averageHeight = channelCount > 0
+            ? channelHeightSum / channelCount
+            : landCount > 0 ? landHeightSum / landCount : BASE_HEIGHT;
+          const cornerHeight = Math.max(BASE_HEIGHT, Math.round(averageHeight * 4) / 4);
           const cornerIndex = this.cornerIndex(x, z);
           this.cornerHeights[cornerIndex] = cornerHeight;
           const corner = this.cornerPoint(x, z, cornerHeight);
           positions.push(corner.x, corner.y, corner.z);
-          const averageLandHeight = landCount > 0 ? heightSum / sampleCount : 0;
+          const averageLandHeight = landCount > 0 ? landHeightSum / landCount : 0;
           topColor.set(averageLandHeight <= 1 ? 0xb2a36d : 0x82a86a);
           topColor.multiplyScalar(0.94 + ((x * 17 + z * 31) % 13) / 100);
+          if (sampleCount > 0) topColor.lerp(dirtColor, (roadSum / sampleCount) * 0.86);
+          if (channelWeight > 0) topColor.lerp(channelColor, clamp(channelWeight / sampleCount, 0, 1) * 0.55);
+          if (averageLandHeight > 4) topColor.lerp(rockColor, clamp((averageLandHeight - 4) / 6, 0, 0.7));
           if (sampleCount > 0) topColor.lerp(craterColor, (damageSum / sampleCount) * 0.58);
           colors.push(topColor.r, topColor.g, topColor.b);
         }
@@ -54742,18 +54975,21 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           sideColor.set(height <= 1 ? 0x8a7656 : 0x6b5b49);
           if (damage > 0) sideColor.lerp(craterColor, damage * 0.55);
           const edges = [
-            { neighbor: this.heightAt(x, z - 1), a: [x, z], b: [x + 1, z] },
-            { neighbor: this.heightAt(x + 1, z), a: [x + 1, z], b: [x + 1, z + 1] },
-            { neighbor: this.heightAt(x, z + 1), a: [x + 1, z + 1], b: [x, z + 1] },
-            { neighbor: this.heightAt(x - 1, z), a: [x, z + 1], b: [x, z] },
+            { neighbor: this.heightAt(x, z - 1), a: [x, z], b: [x + 1, z], dx: 0, dz: -1 },
+            { neighbor: this.heightAt(x + 1, z), a: [x + 1, z], b: [x + 1, z + 1], dx: 1, dz: 0 },
+            { neighbor: this.heightAt(x, z + 1), a: [x + 1, z + 1], b: [x, z + 1], dx: 0, dz: 1 },
+            { neighbor: this.heightAt(x - 1, z), a: [x, z + 1], b: [x, z], dx: -1, dz: 0 },
           ];
           for (const edge of edges) {
             if (edge.neighbor > BASE_HEIGHT + 0.001) continue;
             const topA = this.cornerPoint(edge.a[0], edge.a[1], this.cornerHeights[this.cornerIndex(edge.a[0], edge.a[1])]);
             const topB = this.cornerPoint(edge.b[0], edge.b[1], this.cornerHeights[this.cornerIndex(edge.b[0], edge.b[1])]);
-            const bottomA = this.cornerPoint(edge.a[0], edge.a[1], BASE_HEIGHT);
-            const bottomB = this.cornerPoint(edge.b[0], edge.b[1], BASE_HEIGHT);
-            addSideQuad(bottomA, bottomB, topB, topA, sideColor);
+            const lipA = this.cornerPoint(edge.a[0], edge.a[1], Math.max(BASE_HEIGHT + 0.05, topA.y - 0.45));
+            const lipB = this.cornerPoint(edge.b[0], edge.b[1], Math.max(BASE_HEIGHT + 0.05, topB.y - 0.45));
+            const oceanA = this.cornerPoint(edge.a[0] + edge.dx * 1.3, edge.a[1] + edge.dz * 1.3, BASE_HEIGHT + 0.05);
+            const oceanB = this.cornerPoint(edge.b[0] + edge.dx * 1.3, edge.b[1] + edge.dz * 1.3, BASE_HEIGHT + 0.05);
+            addSideQuad(lipA, lipB, topB, topA, sideColor);
+            addSideQuad(oceanA, oceanB, lipB, lipA, sideColor);
           }
         }
       }
@@ -54767,6 +55003,35 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const previousGeometry = this.mesh.geometry;
       this.mesh.geometry = geometry;
       if (previousGeometry) previousGeometry.dispose();
+      if (this.parent) {
+        const edgePositions = [];
+        const addEdge = (ax, az, bx, bz) => {
+          const a = this.cornerPoint(ax, az, this.cornerHeights[this.cornerIndex(ax, az)] + 0.035);
+          const b = this.cornerPoint(bx, bz, this.cornerHeights[this.cornerIndex(bx, bz)] + 0.035);
+          edgePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        };
+        for (let z = 0; z < this.size; z += 1) {
+          for (let x = 0; x < this.size; x += 1) {
+            if (this.heightAt(x, z) <= BASE_HEIGHT + 0.001) continue;
+            addEdge(x, z, x + 1, z);
+            addEdge(x, z, x, z + 1);
+            if (this.heightAt(x + 1, z) <= BASE_HEIGHT + 0.001) addEdge(x + 1, z, x + 1, z + 1);
+            if (this.heightAt(x, z + 1) <= BASE_HEIGHT + 0.001) addEdge(x, z + 1, x + 1, z + 1);
+          }
+        }
+        const edgeGeometry = new THREE.BufferGeometry();
+        edgeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(edgePositions, 3));
+        if (this.edgeMesh) {
+          this.edgeMesh.geometry.dispose();
+          this.edgeMesh.geometry = edgeGeometry;
+        } else {
+          this.edgeMesh = new THREE.LineSegments(edgeGeometry, this.edgeMaterial);
+          this.edgeMesh.name = 'Terrain cell edges';
+          this.edgeMesh.renderOrder = 2;
+          this.edgeMesh.frustumCulled = false;
+          this.parent.add(this.edgeMesh);
+        }
+      }
       this.geometryVersion += 1;
     }
 
@@ -54776,7 +55041,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
     applyCrater(center, radius, depth) {
       const changed = this.heightmap.crater(center, radius, depth);
-      if (changed.length > 0) this.sync();
+      if (changed.length > 0) {
+        this.sync();
+        if (this === terrain) rebuildDepressionField();
+      }
       return changed;
     }
 
@@ -54832,9 +55100,18 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const nextHeight = heightmap.getHeight(toX, toZ);
     const middleHeight = heightmap.getHeight((fromX + toX) / 2, (fromZ + toZ) / 2);
     if (nextHeight <= BASE_HEIGHT + 0.1 || middleHeight <= BASE_HEIGHT + 0.1) return false;
-    return Math.abs(nextHeight - currentHeight) <= MAX_STEP
-      && Math.abs(nextHeight - middleHeight) <= MAX_STEP
-      && Math.abs(middleHeight - currentHeight) <= MAX_STEP;
+    const onRoad = typeof heightmap.getRoad === 'function'
+      && heightmap.getRoad(fromX, fromZ) > 0.35
+      && heightmap.getRoad(toX, toZ) > 0.35;
+    const isCoastal = (x, z, height) => height < 2.5
+      && Math.hypot(x / (WORLD_HALF * 0.94), z / (WORLD_HALF * 0.86)) > 0.72;
+    const coastal = isCoastal(fromX, fromZ, currentHeight)
+      || isCoastal(toX, toZ, nextHeight)
+      || isCoastal((fromX + toX) / 2, (fromZ + toZ) / 2, middleHeight);
+    const maximumStep = MAX_STEP + (onRoad ? 0.35 : 0) + (coastal ? 1.5 : 0);
+    return Math.abs(nextHeight - currentHeight) <= maximumStep
+      && Math.abs(nextHeight - middleHeight) <= maximumStep
+      && Math.abs(middleHeight - currentHeight) <= maximumStep;
   }
 
   const scene = new THREE.Scene();
@@ -54906,7 +55183,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   );
   ocean.name = 'Animated side ocean';
   ocean.rotation.x = -Math.PI / 2;
-  ocean.position.y = -2.75;
+  ocean.position.y = BASE_HEIGHT + 0.75;
+  ocean.renderOrder = 1;
   scene.add(ocean);
 
   const sunDisc = new THREE.Mesh(
@@ -55049,43 +55327,58 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   addBird(1, 10.8, 5, 1.1, 5.2);
   addBird(-10, 7.2, 7, 1.0, 3.4);
 
+  createIslandLayout();
   const terrain = new VoxelTerrain(scene, GRID_SIZE, CELL_SIZE, islandHeight);
   const surfaceHeightmap = { getHeight: (x, z) => terrain.getSurfaceHeight(x, z) };
 
-  const riverCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-2.2, 0, -WORLD_HALF * 0.58),
-    new THREE.Vector3(-1.4, 0, -WORLD_HALF * 0.28),
-    new THREE.Vector3(0.8, 0, 0),
-    new THREE.Vector3(-0.6, 0, WORLD_HALF * 0.28),
-    new THREE.Vector3(0.4, 0, WORLD_HALF * 0.96),
+  let riverCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(0, 0, 1),
   ]);
+  let riverLevels = [];
+  let riverSamples = [];
+  let lakeOutletLevels = [];
+  let lakeOutletSamples = [];
+  const waterChannels = [];
   const riverSegments = 96;
-  const riverWidthSegments = 4;
-  const riverUniforms = { uTime: { value: 0 } };
-  const riverBank = new THREE.Mesh(
-    new THREE.BufferGeometry(),
-    new THREE.MeshBasicMaterial({ color: 0x526b62, side: THREE.DoubleSide }),
-  );
-  const riverWater = new THREE.Mesh(
+  const waterUniforms = { uTime: { value: 0 } };
+  const waterVolume = new THREE.Mesh(
     new THREE.BufferGeometry(),
     new THREE.ShaderMaterial({
-      uniforms: riverUniforms,
+      uniforms: waterUniforms,
       vertexShader: `
-        varying vec2 vUv;
+        attribute float moving;
+        attribute vec2 flowDirection;
+        attribute vec3 waterColor;
+        varying vec3 vWorldPosition;
+        varying float vMoving;
+        varying vec2 vFlowDirection;
+        varying vec3 vWaterColor;
         void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+          vWorldPosition = worldPosition.xyz;
+          vMoving = moving;
+          vFlowDirection = flowDirection;
+          vWaterColor = waterColor;
+          gl_Position = projectionMatrix * viewMatrix * worldPosition;
         }
       `,
       fragmentShader: `
         uniform float uTime;
-        varying vec2 vUv;
+        varying vec3 vWorldPosition;
+        varying float vMoving;
+        varying vec2 vFlowDirection;
+        varying vec3 vWaterColor;
         void main() {
-          float flow = sin(vUv.y * 48.0 - uTime * 3.5 + sin(vUv.x * 3.14159) * 0.8);
-          float foam = smoothstep(0.94, 1.0, flow);
-          vec3 color = mix(vec3(0.10, 0.34, 0.43), vec3(0.20, 0.52, 0.58), 0.42 + flow * 0.12);
-          color += foam * vec3(0.08, 0.12, 0.12);
-          gl_FragColor = vec4(color, 0.86);
+          float stagnantWave = sin(vWorldPosition.x * 2.0 + vWorldPosition.z * 1.7 + uTime * 1.1) * 0.5 + 0.5;
+          vec2 direction = length(vFlowDirection) > 0.001 ? normalize(vFlowDirection) : vec2(1.0, 0.0);
+          float movingWave = sin(dot(vWorldPosition.xz, direction) * 6.0 - uTime * 2.0 + sin(vWorldPosition.x * 1.7 + vWorldPosition.z * 1.3) * 2.0) * 0.5 + 0.5;
+          float wave = mix(stagnantWave, movingWave, vMoving);
+          vec3 base = mix(vec3(0.07, 0.28, 0.36), vec3(0.16, 0.46, 0.52), 0.35 + wave * 0.18);
+          vec3 color = base * vWaterColor;
+          float foam = smoothstep(0.94, 1.0, movingWave) * vMoving * 0.35;
+          color += foam * vec3(0.12, 0.18, 0.18);
+          gl_FragColor = vec4(color, 0.72);
         }
       `,
       transparent: true,
@@ -55093,67 +55386,827 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       side: THREE.DoubleSide,
     }),
   );
-  riverBank.name = 'River banks';
-  riverWater.name = 'Flowing river';
-  riverBank.frustumCulled = false;
-  riverWater.frustumCulled = false;
-  riverWater.renderOrder = 1;
-  scene.add(riverBank);
-  scene.add(riverWater);
+  waterVolume.name = 'Volumetric water';
+  waterVolume.frustumCulled = false;
+  waterVolume.renderOrder = 999;
+  scene.add(waterVolume);
+  let waterVersion = 0;
+  let waterMeshVersion = -1;
+  let waterAccumulator = 0;
 
-  function buildRiverMesh(mesh, width, lift) {
-    const positions = [];
-    const uvs = [];
-    const indices = [];
-    const rowSize = riverWidthSegments + 1;
-    for (let index = 0; index <= riverSegments; index += 1) {
-      const t = index / riverSegments;
-      const center = riverCurve.getPoint(t);
-      const tangent = riverCurve.getTangent(t);
-      tangent.y = 0;
-      tangent.normalize();
-      const side = new THREE.Vector3(-tangent.z, 0, tangent.x);
-      const widthHere = width * (0.88 + Math.sin(t * Math.PI) * 0.12);
-      const centerGround = terrain.getSurfaceHeight(center.x, center.z);
-      for (let sideIndex = 0; sideIndex <= riverWidthSegments; sideIndex += 1) {
-        const cross = (sideIndex / riverWidthSegments) * 2 - 1;
-        const x = center.x + side.x * widthHere * cross;
-        const z = center.z + side.z * widthHere * cross;
-        const leftGround = terrain.getSurfaceHeight(
-          center.x + side.x * widthHere * (cross - 0.25),
-          center.z + side.z * widthHere * (cross - 0.25),
-        );
-        const rightGround = terrain.getSurfaceHeight(
-          center.x + side.x * widthHere * (cross + 0.25),
-          center.z + side.z * widthHere * (cross + 0.25),
-        );
-        const ground = Math.max(terrain.getSurfaceHeight(x, z), centerGround, leftGround, rightGround);
-        const oceanLevel = lift < 0.2 ? -2.62 : -2.58;
-        const y = Math.max(ground + lift, oceanLevel);
-        positions.push(x, y, z);
-        uvs.push((cross + 1) / 2, t);
+  function nearWater(x, z, margin = 0) {
+    const lake = islandLayout.lake;
+    if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + margin) return true;
+    return waterChannels.some((channel) => channel.samples.some((point) => (
+      Math.hypot(x - point.x, z - point.z) < channel.channelHalfWidth + margin
+    )));
+  }
+
+  function routeRoads() {
+    const heightmap = terrain.heightmap;
+    const size = heightmap.size;
+    const blocked = new Uint8Array(size * size);
+    for (let z = 0; z < size; z += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const index = heightmap.index(x, z);
+        const coordinates = heightmap.coordinates(x, z);
+        blocked[index] = heightmap.heights[index] <= BASE_HEIGHT + 0.1 || nearWater(coordinates.x, coordinates.z, 0.75) ? 1 : 0;
       }
-      if (index < riverSegments) {
-        for (let sideIndex = 0; sideIndex < riverWidthSegments; sideIndex += 1) {
-          const offset = index * rowSize + sideIndex;
-          const nextRow = offset + rowSize;
-          indices.push(offset, nextRow, offset + 1, offset + 1, nextRow, nextRow + 1);
+    }
+
+    const originalRoads = islandLayout.roads;
+    islandLayout.roads = originalRoads.map((road) => {
+      const start = road.getPoint(0);
+      const end = road.getPoint(1);
+      const startIndex = nearestOpenCell(start.x, start.z);
+      const endIndex = nearestOpenCell(end.x, end.z);
+      const path = findRoadPath(startIndex, endIndex, 1.15) || findRoadPath(startIndex, endIndex, 2);
+      if (!path || path.length < 2) return road;
+      const points = path.filter((index, indexInPath) => indexInPath % 2 === 0 || indexInPath === path.length - 1).map((index) => {
+        const coordinates = heightmap.coordinates(index % size, Math.floor(index / size));
+        return new THREE.Vector3(coordinates.x, 0, coordinates.z);
+      });
+      return new THREE.CatmullRomCurve3(points, false, 'centripetal');
+    });
+
+    function nearestOpenCell(x, z) {
+      const centerX = clamp(Math.round(x / heightmap.cell + (size - 1) / 2), 0, size - 1);
+      const centerZ = clamp(Math.round(z / heightmap.cell + (size - 1) / 2), 0, size - 1);
+      for (let radius = 0; radius <= 8; radius += 1) {
+        for (let dz = -radius; dz <= radius; dz += 1) {
+          for (let dx = -radius; dx <= radius; dx += 1) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+            const nextX = centerX + dx;
+            const nextZ = centerZ + dz;
+            if (nextX < 0 || nextZ < 0 || nextX >= size || nextZ >= size) continue;
+            const index = heightmap.index(nextX, nextZ);
+            if (!blocked[index]) return index;
+          }
+        }
+      }
+      return -1;
+    }
+
+    function findRoadPath(startIndex, endIndex, maximumRise) {
+      if (startIndex < 0 || endIndex < 0) return null;
+      const scores = new Float32Array(size * size);
+      scores.fill(Infinity);
+      const previous = new Int32Array(size * size);
+      previous.fill(-1);
+      const closed = new Uint8Array(size * size);
+      const heap = [];
+      const endX = endIndex % size;
+      const endZ = Math.floor(endIndex / size);
+
+      function push(index, priority) {
+        heap.push({ index, priority });
+        let position = heap.length - 1;
+        while (position > 0) {
+          const parent = Math.floor((position - 1) / 2);
+          if (heap[parent].priority <= heap[position].priority) break;
+          [heap[parent], heap[position]] = [heap[position], heap[parent]];
+          position = parent;
+        }
+      }
+
+      function pop() {
+        const first = heap[0].index;
+        const last = heap.pop();
+        if (heap.length > 0) {
+          heap[0] = last;
+          let position = 0;
+          while (true) {
+            const left = position * 2 + 1;
+            const right = left + 1;
+            let smallest = position;
+            if (left < heap.length && heap[left].priority < heap[smallest].priority) smallest = left;
+            if (right < heap.length && heap[right].priority < heap[smallest].priority) smallest = right;
+            if (smallest === position) break;
+            [heap[position], heap[smallest]] = [heap[smallest], heap[position]];
+            position = smallest;
+          }
+        }
+        return first;
+      }
+
+      function heuristic(index) {
+        return Math.hypot(index % size - endX, Math.floor(index / size) - endZ) * heightmap.cell;
+      }
+
+      scores[startIndex] = 0;
+      push(startIndex, heuristic(startIndex));
+      const directions = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+      while (heap.length > 0) {
+        const current = pop();
+        if (closed[current]) continue;
+        if (current === endIndex) {
+          const path = [];
+          let step = current;
+          while (step >= 0) {
+            path.push(step);
+            if (step === startIndex) break;
+            step = previous[step];
+          }
+          if (path[path.length - 1] !== startIndex) return null;
+          return path.reverse();
+        }
+        closed[current] = 1;
+        const x = current % size;
+        const z = Math.floor(current / size);
+        for (const [dx, dz] of directions) {
+          const nextX = x + dx;
+          const nextZ = z + dz;
+          if (nextX < 0 || nextZ < 0 || nextX >= size || nextZ >= size) continue;
+          const neighbor = heightmap.index(nextX, nextZ);
+          if (blocked[neighbor] || closed[neighbor]) continue;
+          if (dx !== 0 && dz !== 0) {
+            if (blocked[heightmap.index(x + dx, z)] || blocked[heightmap.index(x, z + dz)]) continue;
+          }
+          const rise = heightmap.heights[neighbor] - heightmap.heights[current];
+          if (rise > maximumRise) continue;
+          const distance = Math.hypot(dx, dz) * heightmap.cell;
+          const cost = distance * (1 + Math.abs(rise) * 0.8 + Math.max(0, rise) * 3);
+          const nextScore = scores[current] + cost;
+          if (nextScore >= scores[neighbor]) continue;
+          scores[neighbor] = nextScore;
+          previous[neighbor] = current;
+          push(neighbor, nextScore + heuristic(neighbor));
+        }
+      }
+      return null;
+    }
+  }
+
+  function paintRoads() {
+    const heightmap = terrain.heightmap;
+    for (const road of islandLayout.roads) {
+      const samples = road.getPoints(72);
+      for (const point of samples) {
+        if (nearWater(point.x, point.z, 0.25)) continue;
+        const centerX = Math.floor(point.x / heightmap.cell + heightmap.size / 2);
+        const centerZ = Math.floor(point.z / heightmap.cell + heightmap.size / 2);
+        for (let z = centerZ - 2; z <= centerZ + 2; z += 1) {
+          for (let x = centerX - 2; x <= centerX + 2; x += 1) {
+            if (x < 0 || z < 0 || x >= heightmap.size || z >= heightmap.size) continue;
+            const coordinates = heightmap.coordinates(x, z);
+            const distance = Math.hypot(coordinates.x - point.x, coordinates.z - point.z);
+            if (distance > 1.35) continue;
+            const index = heightmap.index(x, z);
+            if (heightmap.heights[index] <= BASE_HEIGHT + 0.1) continue;
+            const strength = 1 - clamp((distance - 0.45) / 0.9, 0, 1);
+            heightmap.road[index] = Math.max(heightmap.road[index], strength);
+          }
         }
       }
     }
-    mesh.geometry.dispose();
-    mesh.geometry = new THREE.BufferGeometry();
-    mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    mesh.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    mesh.geometry.setIndex(indices);
-    mesh.geometry.computeBoundingSphere();
+    terrain.rebuild();
   }
 
-  function rebuildRiver() {
-    buildRiverMesh(riverBank, 1.65, 0.18);
-    buildRiverMesh(riverWater, 1.05, 0.28);
+  function rebuildDepressionField() {
+    const heightmap = terrain.heightmap;
+    heightmap.depression.fill(0);
+    heightmap.depressionDistance.fill(9999);
+    const lake = islandLayout.lake;
+    for (let z = 0; z < heightmap.size; z += 1) {
+      for (let x = 0; x < heightmap.size; x += 1) {
+        const index = heightmap.index(x, z);
+        const coordinates = heightmap.coordinates(x, z);
+        if (heightmap.heights[index] <= BASE_HEIGHT + 0.05) continue;
+        if (Math.hypot(coordinates.x - lake.x, coordinates.z - lake.z) < lake.radius * 0.92) {
+          heightmap.depression[index] = 1;
+          continue;
+        }
+        if (heightmap.floodable[index] <= 0) continue;
+        if (heightmap.damage[index] > 0.12) {
+          heightmap.depression[index] = 1;
+          continue;
+        }
+        if (heightmap.channel[index] > 0) continue;
+        let higherSum = 0;
+        let higherCount = 0;
+        let lowerCount = 0;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nextX = x + dx;
+          const nextZ = z + dz;
+          if (nextX < 0 || nextZ < 0 || nextX >= heightmap.size || nextZ >= heightmap.size) continue;
+          const difference = heightmap.heights[heightmap.index(nextX, nextZ)] - heightmap.heights[index];
+          if (difference > 0) {
+            higherSum += difference;
+            higherCount += 1;
+          } else if (difference < -0.01) {
+            lowerCount += 1;
+          }
+        }
+        if (lowerCount === 0 && higherCount > 0 && higherSum / higherCount > 0.65 && heightmap.heights[index] < 3.5) {
+          heightmap.depression[index] = 1;
+        }
+      }
+    }
+    for (let index = 0; index < heightmap.depression.length; index += 1) {
+      heightmap.depressionDistance[index] = heightmap.depression[index] > 0 ? 0 : 9999;
+    }
+    waterVersion += 1;
   }
-  rebuildRiver();
+
+  function buildRiverChannel() {
+    const mountain = islandLayout.mountain;
+    const lake = islandLayout.lake;
+    const mountainCenter = new THREE.Vector3(mountain.x, 0, mountain.z);
+    const lakeCenter = new THREE.Vector3(lake.x, 0, lake.z);
+    const oceanLevel = BASE_HEIGHT + 0.15;
+
+    function findCoastPoint(start, direction) {
+      const point = start.clone();
+      for (let distance = 1; distance <= WORLD_HALF * 1.5; distance += 0.5) {
+        const candidate = start.clone().addScaledVector(direction, distance);
+        if (terrain.getSurfaceHeight(candidate.x, candidate.z) <= BASE_HEIGHT + 0.05) break;
+        point.copy(candidate);
+      }
+      if (point.distanceTo(start) < 4) point.copy(start).addScaledVector(direction, 8);
+      return point;
+    }
+
+    function makeChannel(id, kind, start, end, bendAmount, sourceLevel) {
+      const direction = end.clone().sub(start).setY(0).normalize();
+      const side = new THREE.Vector3(-direction.z, 0, direction.x);
+      const distance = start.distanceTo(end);
+      const points = [];
+      for (let index = 0; index <= 6; index += 1) {
+        const t = index / 6;
+        const point = start.clone().lerp(end, t);
+        const bend = Math.sin(t * Math.PI) * bendAmount * Math.min(2.5, distance * 0.12)
+          + Math.sin(t * Math.PI * 2) * 0.25;
+        point.addScaledVector(side, bend);
+        points.push(point);
+      }
+      const curve = new THREE.CatmullRomCurve3(points);
+      const samples = Array.from({ length: riverSegments + 1 }, (_, index) => curve.getPoint(index / riverSegments));
+      const levels = samples.map((_, index) => {
+        const t = index / (samples.length - 1);
+        const eased = t * t * (3 - 2 * t);
+        return sourceLevel + (oceanLevel - sourceLevel) * eased;
+      });
+      return {
+        id,
+        kind,
+        curve,
+        samples,
+        levels,
+        channelHalfWidth: kind === 'river' ? 1.25 : 1,
+        bankHalfWidth: kind === 'river' ? 2.1 : 1.7,
+      };
+    }
+
+    const riverDirection = new THREE.Vector3(Math.cos(islandLayout.riverAngle), 0, Math.sin(islandLayout.riverAngle));
+    const riverStart = mountainCenter.clone().addScaledVector(riverDirection, mountain.radius * 0.75);
+    const riverEnd = findCoastPoint(riverStart, riverDirection);
+    const riverSourceLevel = terrain.getSurfaceHeight(riverStart.x, riverStart.z) - 0.15;
+    const riverChannel = makeChannel(1, 'river', riverStart, riverEnd, islandLayout.riverBend * 0.45, riverSourceLevel);
+    riverCurve = riverChannel.curve;
+    riverSamples = riverChannel.samples;
+    riverLevels = riverChannel.levels;
+
+    const lakeOutletDirection = new THREE.Vector3(Math.cos(islandLayout.lakeOutletAngle), 0, Math.sin(islandLayout.lakeOutletAngle));
+    const lakeOutletStart = lakeCenter.clone().addScaledVector(lakeOutletDirection, lake.radius * 0.82);
+    const lakeOutletEnd = findCoastPoint(lakeOutletStart, lakeOutletDirection);
+    const lakeOutletChannel = makeChannel(2, 'lake-outlet', lakeOutletStart, lakeOutletEnd, 0.25, lake.waterLevel - 0.05);
+    lakeOutletSamples = lakeOutletChannel.samples;
+    lakeOutletLevels = lakeOutletChannel.levels;
+    waterChannels.length = 0;
+    waterChannels.push(riverChannel, lakeOutletChannel);
+
+    const heightmap = terrain.heightmap;
+    heightmap.channel.fill(0);
+    heightmap.channelId.fill(0);
+    heightmap.channelProgress.fill(-1);
+    heightmap.channelTangentX.fill(0);
+    heightmap.channelTangentZ.fill(0);
+    heightmap.floodable.fill(0);
+    heightmap.flow.fill(0);
+    heightmap.flowX.fill(0);
+    heightmap.flowZ.fill(0);
+
+    for (let z = 0; z < heightmap.size; z += 1) {
+      for (let x = 0; x < heightmap.size; x += 1) {
+        const coordinates = heightmap.coordinates(x, z);
+        let nearestChannel = null;
+        let nearestDistance = Infinity;
+        let nearestLevel = 0;
+        let nearestSampleIndex = 0;
+        for (const channel of waterChannels) {
+          for (let sampleIndex = 0; sampleIndex < channel.samples.length; sampleIndex += 1) {
+            const sample = channel.samples[sampleIndex];
+            const sampleDistance = Math.hypot(coordinates.x - sample.x, coordinates.z - sample.z);
+            if (sampleDistance < nearestDistance) {
+              nearestChannel = channel;
+              nearestDistance = sampleDistance;
+              nearestLevel = channel.levels[sampleIndex];
+              nearestSampleIndex = sampleIndex;
+            }
+          }
+        }
+        if (!nearestChannel || nearestDistance >= nearestChannel.bankHalfWidth) continue;
+        const index = heightmap.index(x, z);
+        if (heightmap.heights[index] <= BASE_HEIGHT + 0.05) continue;
+        if (nearestDistance <= nearestChannel.channelHalfWidth) {
+          const channelPosition = nearestDistance / nearestChannel.channelHalfWidth;
+          const bed = nearestLevel - 0.65 + channelPosition * channelPosition * 0.1;
+          heightmap.heights[index] = Math.min(heightmap.heights[index], bed);
+          heightmap.channel[index] = 1;
+          heightmap.channelId[index] = nearestChannel.id;
+          heightmap.channelProgress[index] = nearestSampleIndex;
+          const tangent = nearestChannel.curve.getTangent(nearestSampleIndex / riverSegments).setY(0).normalize();
+          heightmap.channelTangentX[index] = tangent.x;
+          heightmap.channelTangentZ[index] = tangent.z;
+          heightmap.floodable[index] = 1;
+        } else {
+          const bankPosition = nearestDistance / nearestChannel.bankHalfWidth;
+          const bankHeight = nearestLevel + bankPosition * bankPosition;
+          heightmap.heights[index] = Math.min(heightmap.heights[index], bankHeight);
+        }
+      }
+    }
+
+    const lakeMinX = Math.max(0, Math.floor((lake.x - lake.radius) / heightmap.cell + heightmap.size / 2));
+    const lakeMaxX = Math.min(heightmap.size - 1, Math.ceil((lake.x + lake.radius) / heightmap.cell + heightmap.size / 2));
+    const lakeMinZ = Math.max(0, Math.floor((lake.z - lake.radius) / heightmap.cell + heightmap.size / 2));
+    const lakeMaxZ = Math.min(heightmap.size - 1, Math.ceil((lake.z + lake.radius) / heightmap.cell + heightmap.size / 2));
+    for (let z = lakeMinZ; z <= lakeMaxZ; z += 1) {
+      for (let x = lakeMinX; x <= lakeMaxX; x += 1) {
+        const coordinates = heightmap.coordinates(x, z);
+        if (Math.hypot(coordinates.x - lake.x, coordinates.z - lake.z) > lake.radius) continue;
+        heightmap.floodable[heightmap.index(x, z)] = 1;
+      }
+    }
+
+    for (let spawnIndex = 0; spawnIndex < SPAWN_LANES.length; spawnIndex += 1) {
+      for (const team of ['player', 'enemy']) {
+        const point = spawnLocation(team, spawnIndex);
+        const centerX = Math.floor(point.x / heightmap.cell + heightmap.size / 2);
+        const centerZ = Math.floor(point.z / heightmap.cell + heightmap.size / 2);
+        for (let z = centerZ - 3; z <= centerZ + 3; z += 1) {
+          for (let x = centerX - 3; x <= centerX + 3; x += 1) {
+            if (x < 0 || z < 0 || x >= heightmap.size || z >= heightmap.size) continue;
+            const coordinates = heightmap.coordinates(x, z);
+            if (Math.hypot(coordinates.x - point.x, coordinates.z - point.z) > 2.2) continue;
+            const index = heightmap.index(x, z);
+            if (heightmap.heights[index] < 2) heightmap.heights[index] = 2;
+            heightmap.channel[index] = 0;
+            heightmap.channelId[index] = 0;
+            heightmap.channelProgress[index] = -1;
+            heightmap.channelTangentX[index] = 0;
+            heightmap.channelTangentZ[index] = 0;
+            heightmap.floodable[index] = 0;
+          }
+        }
+      }
+    }
+
+    for (let z = 0; z < heightmap.size; z += 1) {
+      for (let x = 0; x < heightmap.size; x += 1) {
+        const index = heightmap.index(x, z);
+        if (heightmap.heights[index] <= BASE_HEIGHT + 0.05 || heightmap.floodable[index] > 0) continue;
+        let neighborHeight = 0;
+        let neighborCount = 0;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nextX = x + dx;
+          const nextZ = z + dz;
+          if (nextX < 0 || nextZ < 0 || nextX >= heightmap.size || nextZ >= heightmap.size) continue;
+          neighborHeight += heightmap.heights[heightmap.index(nextX, nextZ)];
+          neighborCount += 1;
+        }
+        if (neighborCount > 0 && heightmap.heights[index] < neighborHeight / neighborCount - 0.45) {
+          heightmap.floodable[index] = 1;
+        }
+      }
+    }
+    heightmap.version += 1;
+    terrain.rebuild();
+    routeRoads();
+    paintRoads();
+    rebuildDepressionField();
+    resetWater();
+  }
+
+  function waterCellIndex(x, z) {
+    const heightmap = terrain.heightmap;
+    const gridX = Math.floor(x / heightmap.cell + heightmap.size / 2);
+    const gridZ = Math.floor(z / heightmap.cell + heightmap.size / 2);
+    if (gridX < 0 || gridZ < 0 || gridX >= heightmap.size || gridZ >= heightmap.size) return -1;
+    return heightmap.index(gridX, gridZ);
+  }
+
+  function waterDepthAt(x, z) {
+    const index = waterCellIndex(x, z);
+    return index < 0 ? 0 : terrain.heightmap.water[index];
+  }
+
+  function maintainWaterSources(initial = false) {
+    const heightmap = terrain.heightmap;
+    const lake = islandLayout.lake;
+    const lakeMinX = Math.max(0, Math.floor((lake.x - lake.radius) / heightmap.cell + heightmap.size / 2));
+    const lakeMaxX = Math.min(heightmap.size - 1, Math.ceil((lake.x + lake.radius) / heightmap.cell + heightmap.size / 2));
+    const lakeMinZ = Math.max(0, Math.floor((lake.z - lake.radius) / heightmap.cell + heightmap.size / 2));
+    const lakeMaxZ = Math.min(heightmap.size - 1, Math.ceil((lake.z + lake.radius) / heightmap.cell + heightmap.size / 2));
+    for (let z = lakeMinZ; z <= lakeMaxZ; z += 1) {
+      for (let x = lakeMinX; x <= lakeMaxX; x += 1) {
+        const coordinates = heightmap.coordinates(x, z);
+        if (Math.hypot(coordinates.x - lake.x, coordinates.z - lake.z) > lake.radius * 0.95) continue;
+        const index = heightmap.index(x, z);
+        if (heightmap.heights[index] <= BASE_HEIGHT + 0.05 || heightmap.floodable[index] <= 0 || heightmap.channel[index] > 0) continue;
+        const sourceDepth = lake.waterLevel - heightmap.heights[index] + 0.04;
+        if (sourceDepth > heightmap.water[index]) heightmap.water[index] = sourceDepth;
+      }
+    }
+    for (let index = 0; index < heightmap.channel.length; index += 1) {
+      if (heightmap.channel[index] <= 0 || heightmap.floodable[index] <= 0) continue;
+      if (heightmap.heights[index] <= BASE_HEIGHT + 0.05) continue;
+      const channel = waterChannels.find((candidate) => candidate.id === heightmap.channelId[index]);
+      if (!channel) continue;
+      const progress = clamp(heightmap.channelProgress[index], 0, riverSegments);
+      const level = channel.levels[Math.round(progress)];
+      const availableDepth = level - heightmap.heights[index] + 0.04;
+      if (availableDepth <= 0) continue;
+      const sourceDepth = channel.kind === 'river' ? 0.2 : 0.16;
+      const targetDepth = progress <= 2
+        ? Math.min(availableDepth, sourceDepth)
+        : initial
+          ? Math.min(availableDepth, 0.14)
+          : Math.min(availableDepth, 0.08);
+      if (targetDepth > heightmap.water[index]) heightmap.water[index] = targetDepth;
+    }
+    waterVersion += 1;
+  }
+
+  function flowWater() {
+    const heightmap = terrain.heightmap;
+    const delta = new Float32Array(heightmap.water.length);
+    const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let index = 0; index < heightmap.flow.length; index += 1) {
+      heightmap.flow[index] *= 0.55;
+      if (heightmap.flow[index] < 0.001) {
+        heightmap.flow[index] = 0;
+        heightmap.flowX[index] = 0;
+        heightmap.flowZ[index] = 0;
+      }
+    }
+    for (let z = 0; z < heightmap.size; z += 1) {
+      for (let x = 0; x < heightmap.size; x += 1) {
+        const index = heightmap.index(x, z);
+        const depth = heightmap.water[index];
+        if (depth <= 0.015 || (heightmap.depression[index] > 0 && heightmap.channel[index] <= 0)) continue;
+        const head = heightmap.heights[index] + depth;
+        const isChannel = heightmap.channel[index] > 0;
+        const currentProgress = heightmap.channelProgress[index];
+        const lowerNeighbors = [];
+        let totalDrop = 0;
+        let strongestDrop = 0;
+        let strongestX = 0;
+        let strongestZ = 0;
+        let strongestBreach = false;
+        for (const [dx, dz] of directions) {
+          const nextX = x + dx;
+          const nextZ = z + dz;
+          if (nextX < 0 || nextZ < 0 || nextX >= heightmap.size || nextZ >= heightmap.size) continue;
+          const neighborIndex = heightmap.index(nextX, nextZ);
+          const ocean = heightmap.heights[neighborIndex] <= BASE_HEIGHT + 0.05;
+          const neighborGround = heightmap.heights[neighborIndex];
+          const overtop = !ocean && head > neighborGround + 0.08 && neighborGround < heightmap.heights[index] - 0.05;
+          if (!ocean && heightmap.floodable[neighborIndex] <= 0 && !overtop) continue;
+          if (isChannel) {
+            const downstream = !ocean
+              && heightmap.channel[neighborIndex] > 0
+              && heightmap.channelId[neighborIndex] === heightmap.channelId[index]
+              && heightmap.channelProgress[neighborIndex] > currentProgress;
+            const breach = !ocean
+              && heightmap.channel[neighborIndex] <= 0
+              && heightmap.damage[neighborIndex] > 0.05;
+            if (!downstream && !breach && !overtop) continue;
+          } else if (heightmap.channel[neighborIndex] > 0) {
+            continue;
+          }
+          const neighborHead = heightmap.heights[neighborIndex] + heightmap.water[neighborIndex];
+          const drop = head - neighborHead;
+          if (drop <= 0.025) continue;
+          lowerNeighbors.push({ index: neighborIndex, drop, ocean, dx, dz });
+          totalDrop += drop;
+          if (drop > strongestDrop) {
+            strongestDrop = drop;
+            strongestX = dx;
+            strongestZ = dz;
+            strongestBreach = isChannel && heightmap.channel[neighborIndex] <= 0;
+          }
+        }
+        if (lowerNeighbors.length === 0 || totalDrop <= 0) continue;
+        const outgoing = Math.min(depth * 0.24, totalDrop * 0.12);
+        heightmap.flow[index] = Math.max(heightmap.flow[index], outgoing * 14);
+        if (isChannel && !strongestBreach) {
+          heightmap.flowX[index] = heightmap.channelTangentX[index];
+          heightmap.flowZ[index] = heightmap.channelTangentZ[index];
+        } else {
+          heightmap.flowX[index] = strongestX;
+          heightmap.flowZ[index] = strongestZ;
+        }
+        for (const neighbor of lowerNeighbors) {
+          const amount = outgoing * (neighbor.drop / totalDrop);
+          delta[index] -= amount;
+          if (!neighbor.ocean) delta[neighbor.index] += amount;
+        }
+      }
+    }
+    for (let index = 0; index < heightmap.water.length; index += 1) {
+      const maximumDepth = heightmap.depression[index] > 0
+        ? 2
+        : heightmap.channel[index] > 0
+          ? 0.25
+          : heightmap.floodable[index] > 0
+            ? 1.5
+            : 0.25;
+      heightmap.water[index] = clamp(heightmap.water[index] + delta[index], 0, maximumDepth);
+      if (heightmap.floodable[index] <= 0 && heightmap.channel[index] <= 0) {
+        heightmap.water[index] = Math.max(0, heightmap.water[index] - 0.003);
+      }
+    }
+    waterVersion += 1;
+  }
+
+  function rebuildWaterVolume() {
+    const heightmap = terrain.heightmap;
+    const lake = islandLayout.lake;
+    const cornerCount = (heightmap.size + 1) * (heightmap.size + 1);
+    const cornerSurface = new Float32Array(cornerCount);
+    const cornerWeight = new Uint16Array(cornerCount);
+    const cornerDepthLimit = new Float32Array(cornerCount);
+    const cornerChannel = new Uint8Array(cornerCount);
+    const cornerMoving = new Float32Array(cornerCount);
+    const cornerDirectionX = new Float32Array(cornerCount);
+    const cornerDirectionZ = new Float32Array(cornerCount);
+    const wet = new Uint8Array(heightmap.water.length);
+    const cellMoving = new Uint8Array(heightmap.water.length);
+    const cellDirectionX = new Float32Array(heightmap.water.length);
+    const cellDirectionZ = new Float32Array(heightmap.water.length);
+    let wetCells = 0;
+    let movingCells = 0;
+
+    for (let z = 0; z < heightmap.size; z += 1) {
+      for (let x = 0; x < heightmap.size; x += 1) {
+        const index = heightmap.index(x, z);
+        const depth = heightmap.water[index];
+        if (depth <= 0.025 || heightmap.heights[index] <= BASE_HEIGHT + 0.05) continue;
+        const coordinates = heightmap.coordinates(x, z);
+        const inLake = Math.hypot(coordinates.x - lake.x, coordinates.z - lake.z) < lake.radius * 1.1;
+        const depthLimit = heightmap.channel[index] > 0
+          ? (heightmap.channelId[index] === 1 ? 0.2 : 0.16)
+          : inLake ? 2 : 0.3;
+        let surface;
+        if (heightmap.channel[index] > 0) {
+          const channel = waterChannels.find((candidate) => candidate.id === heightmap.channelId[index]);
+          const progress = clamp(heightmap.channelProgress[index], 0, riverSegments);
+          surface = channel ? channel.levels[Math.round(progress)] - 0.05 : heightmap.heights[index] + depth + 0.025;
+        } else if (inLake) {
+          surface = lake.waterLevel + 0.025;
+        } else {
+          surface = heightmap.heights[index] + depth + 0.025;
+        }
+        const isMoving = (heightmap.depression[index] <= 0 || heightmap.channel[index] > 0)
+          && depth > 0.04
+          && heightmap.flow[index] > 0.035
+          && (heightmap.channel[index] > 0.2 || heightmap.flow[index] > 0.3);
+        const directionLength = Math.hypot(heightmap.flowX[index], heightmap.flowZ[index]) || 1;
+        const directionX = heightmap.channel[index] > 0
+          ? heightmap.channelTangentX[index]
+          : heightmap.flowX[index] / directionLength;
+        const directionZ = heightmap.channel[index] > 0
+          ? heightmap.channelTangentZ[index]
+          : heightmap.flowZ[index] / directionLength;
+        wet[index] = 1;
+        cellMoving[index] = isMoving ? 1 : 0;
+        cellDirectionX[index] = directionX;
+        cellDirectionZ[index] = directionZ;
+        wetCells += 1;
+        if (isMoving) movingCells += 1;
+        for (const [cornerX, cornerZ] of [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]]) {
+          const cornerIndex = cornerZ * (heightmap.size + 1) + cornerX;
+          cornerSurface[cornerIndex] += surface;
+          cornerWeight[cornerIndex] += 1;
+          cornerDepthLimit[cornerIndex] = Math.max(cornerDepthLimit[cornerIndex], depthLimit);
+          cornerChannel[cornerIndex] = Math.max(cornerChannel[cornerIndex], heightmap.channel[index] > 0 ? 1 : 0);
+          cornerMoving[cornerIndex] = Math.max(
+            cornerMoving[cornerIndex],
+            heightmap.channel[index] > 0 || isMoving ? 1 : 0,
+          );
+          cornerDirectionX[cornerIndex] += directionX;
+          cornerDirectionZ[cornerIndex] += directionZ;
+        }
+      }
+    }
+    for (let cornerIndex = 0; cornerIndex < cornerCount; cornerIndex += 1) {
+      if (cornerWeight[cornerIndex] === 0) continue;
+      cornerSurface[cornerIndex] /= cornerWeight[cornerIndex];
+      const directionLength = Math.hypot(cornerDirectionX[cornerIndex], cornerDirectionZ[cornerIndex]);
+      if (directionLength > 0.001) {
+        cornerDirectionX[cornerIndex] /= directionLength;
+        cornerDirectionZ[cornerIndex] /= directionLength;
+      } else {
+        cornerDirectionX[cornerIndex] = 0;
+        cornerDirectionZ[cornerIndex] = 0;
+      }
+    }
+
+    const smoothedSurface = cornerSurface.slice();
+    for (let pass = 0; pass < 3; pass += 1) {
+      smoothedSurface.set(cornerSurface);
+      for (let cornerZ = 0; cornerZ <= heightmap.size; cornerZ += 1) {
+        for (let cornerX = 0; cornerX <= heightmap.size; cornerX += 1) {
+          const cornerIndex = cornerZ * (heightmap.size + 1) + cornerX;
+          if (cornerWeight[cornerIndex] === 0) continue;
+          let sum = cornerSurface[cornerIndex];
+          let count = 1;
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nextX = cornerX + dx;
+            const nextZ = cornerZ + dz;
+            if (nextX < 0 || nextZ < 0 || nextX > heightmap.size || nextZ > heightmap.size) continue;
+            const neighbor = nextZ * (heightmap.size + 1) + nextX;
+            if (cornerWeight[neighbor] === 0) continue;
+            sum += cornerSurface[neighbor];
+            count += 1;
+          }
+          smoothedSurface[cornerIndex] = sum / count;
+        }
+      }
+      cornerSurface.set(smoothedSurface);
+    }
+    for (let cornerIndex = 0; cornerIndex < cornerCount; cornerIndex += 1) {
+      if (cornerWeight[cornerIndex] === 0) continue;
+      const ground = terrain.cornerHeights[cornerIndex];
+      cornerSurface[cornerIndex] = clamp(
+        cornerSurface[cornerIndex],
+        cornerChannel[cornerIndex] > 0 ? ground + 0.2 : ground + 0.05,
+        cornerChannel[cornerIndex] > 0 ? ground + 0.65 : ground + cornerDepthLimit[cornerIndex] + 0.025,
+      );
+    }
+
+    const positions = [];
+    const waterColors = [];
+    const movingValues = [];
+    const flowDirections = [];
+    const indices = [];
+    const topColor = new THREE.Color(0xd7f0f2);
+    const sideColor = new THREE.Color(0x8fb7bd);
+    const cornerVertices = new Int32Array(cornerCount);
+    cornerVertices.fill(-1);
+    let offset = 0;
+
+    function addVertex(x, y, z, color, isMoving, directionX, directionZ) {
+      positions.push(x, y, z);
+      waterColors.push(color.r, color.g, color.b);
+      movingValues.push(isMoving ? 1 : 0);
+      flowDirections.push(directionX, directionZ);
+      offset += 1;
+      return offset - 1;
+    }
+
+    function addCornerVertex(cornerX, cornerZ) {
+      const cornerIndex = cornerZ * (heightmap.size + 1) + cornerX;
+      if (cornerVertices[cornerIndex] >= 0) return cornerVertices[cornerIndex];
+      const worldX = (cornerX - heightmap.size / 2) * heightmap.cell;
+      const worldZ = (cornerZ - heightmap.size / 2) * heightmap.cell;
+      cornerVertices[cornerIndex] = addVertex(
+        worldX,
+        cornerSurface[cornerIndex],
+        worldZ,
+        topColor,
+        cornerMoving[cornerIndex],
+        cornerDirectionX[cornerIndex],
+        cornerDirectionZ[cornerIndex],
+      );
+      return cornerVertices[cornerIndex];
+    }
+
+    function addSideQuad(points, isMoving, directionX, directionZ) {
+      const start = offset;
+      for (const [x, y, z] of points) addVertex(x, y, z, sideColor, isMoving, directionX, directionZ);
+      indices.push(start, start + 2, start + 1, start, start + 3, start + 2);
+    }
+
+    for (let z = 0; z < heightmap.size; z += 1) {
+      for (let x = 0; x < heightmap.size; x += 1) {
+        const index = heightmap.index(x, z);
+        if (!wet[index]) continue;
+        const topVertices = [
+          addCornerVertex(x, z),
+          addCornerVertex(x + 1, z),
+          addCornerVertex(x + 1, z + 1),
+          addCornerVertex(x, z + 1),
+        ];
+        indices.push(topVertices[0], topVertices[3], topVertices[2], topVertices[0], topVertices[2], topVertices[1]);
+        const isMoving = cellMoving[index] > 0;
+        const directionX = cellDirectionX[index];
+        const directionZ = cellDirectionZ[index];
+        const corners = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]];
+        const edges = [
+          { dx: 1, dz: 0, corners: [1, 2] },
+          { dx: -1, dz: 0, corners: [0, 3] },
+          { dx: 0, dz: 1, corners: [2, 3] },
+          { dx: 0, dz: -1, corners: [0, 1] },
+        ];
+        for (const edge of edges) {
+          const nextX = x + edge.dx;
+          const nextZ = z + edge.dz;
+          const outside = nextX < 0 || nextZ < 0 || nextX >= heightmap.size || nextZ >= heightmap.size;
+          const neighborIndex = outside ? -1 : heightmap.index(nextX, nextZ);
+          if (outside || heightmap.heights[neighborIndex] <= BASE_HEIGHT + 0.05) continue;
+          const neighborGround = heightmap.heights[neighborIndex];
+          if (wet[neighborIndex] || heightmap.channel[neighborIndex] > 0 || heightmap.channel[index] > 0) continue;
+          const first = corners[edge.corners[0]];
+          const second = corners[edge.corners[1]];
+          const firstCorner = first[1] * (heightmap.size + 1) + first[0];
+          const secondCorner = second[1] * (heightmap.size + 1) + second[0];
+          const firstY = cornerSurface[firstCorner];
+          const secondY = cornerSurface[secondCorner];
+          if (neighborGround >= Math.min(firstY, secondY) - 0.01) continue;
+          const firstGround = outside ? BASE_HEIGHT : terrain.cornerHeights[firstCorner];
+          const secondGround = outside ? BASE_HEIGHT : terrain.cornerHeights[secondCorner];
+          const firstBottom = Math.min(firstY, Math.max(BASE_HEIGHT, firstGround + 0.01));
+          const secondBottom = Math.min(secondY, Math.max(BASE_HEIGHT, secondGround + 0.01));
+          const firstX = (first[0] - heightmap.size / 2) * heightmap.cell;
+          const firstZ = (first[1] - heightmap.size / 2) * heightmap.cell;
+          const secondX = (second[0] - heightmap.size / 2) * heightmap.cell;
+          const secondZ = (second[1] - heightmap.size / 2) * heightmap.cell;
+          addSideQuad([
+            [firstX, firstY, firstZ],
+            [secondX, secondY, secondZ],
+            [secondX, secondBottom, secondZ],
+            [firstX, firstBottom, firstZ],
+          ], isMoving, directionX, directionZ);
+        }
+      }
+    }
+    waterVolume.geometry.dispose();
+    waterVolume.geometry = new THREE.BufferGeometry();
+    waterVolume.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    waterVolume.geometry.setAttribute('waterColor', new THREE.Float32BufferAttribute(waterColors, 3));
+    waterVolume.geometry.setAttribute('moving', new THREE.Float32BufferAttribute(movingValues, 1));
+    waterVolume.geometry.setAttribute('flowDirection', new THREE.Float32BufferAttribute(flowDirections, 2));
+    waterVolume.geometry.setIndex(indices);
+    waterVolume.geometry.computeBoundingSphere();
+    waterVolume.userData.wetCells = wetCells;
+    waterVolume.userData.movingCells = movingCells;
+    waterMeshVersion = waterVersion;
+  }
+
+  function resetWater() {
+    terrain.heightmap.water.fill(0);
+    waterAccumulator = 0;
+    maintainWaterSources(true);
+    for (let step = 0; step < 8; step += 1) {
+      flowWater();
+      maintainWaterSources();
+    }
+    waterVersion += 1;
+    rebuildWaterVolume();
+  }
+
+  function updateWater(dt) {
+    if (phase === 'start' || phase === 'gameover') return;
+    waterAccumulator += dt;
+    const stepDuration = 0.12;
+    let steps = 0;
+    while (waterAccumulator >= stepDuration && steps < 3) {
+      maintainWaterSources();
+      flowWater();
+      waterAccumulator -= stepDuration;
+      steps += 1;
+    }
+    if (steps > 0 && waterMeshVersion !== waterVersion) rebuildWaterVolume();
+    if (steps > 0) updateFlowerMatrices();
+  }
+
+  function updateTankWaterDamage(dt) {
+    if (phase === 'start' || phase === 'gameover') return;
+    for (const tank of activeTanks()) {
+      if (tank.health <= 0) continue;
+      const depth = waterDepthAt(tank.x, tank.z);
+      tank.inWater = depth > 0.16;
+      if (tank === player && tank.inWater && !tank.wasInWater) {
+        setStatus('Water is damaging your tank. Move to higher ground.');
+      }
+      tank.wasInWater = tank.inWater;
+      if (!tank.inWater) {
+        tank.waterDamageTimer = 0;
+        continue;
+      }
+      tank.waterDamageTimer = (tank.waterDamageTimer || 0) + dt;
+      if (tank.waterDamageTimer < 0.5) continue;
+      const damageTime = tank.waterDamageTimer;
+      tank.waterDamageTimer = 0;
+      damageTank(tank, (1.1 + Math.min(depth, 2.5) * 1.3) * damageTime);
+      if (phase !== 'gameover' && (livingTanksOnTeam('player').length === 0 || livingTanksOnTeam('enemy').length === 0)) {
+        finishGame();
+      }
+      if (phase === 'gameover') break;
+    }
+  }
 
   let craterCount = 0;
 
@@ -55248,6 +56301,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       reloadDuration: isPlayer ? 4 : 5,
       driveSpeed: 0,
       smokeTimer: 0,
+      inWater: false,
+      wasInWater: false,
+      waterDamageTimer: 0,
       team,
       isPlayer,
       spawnIndex,
@@ -55296,12 +56352,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     return team === 'player' ? 'enemy' : 'player';
   }
   function tankSpawn(tank) {
-    const laneByIndex = [0, -8, -4, 4, 8];
-    const side = tank.team === 'player' ? -1 : 1;
-    return {
-      x: side * (TANK_START_X - (tank.spawnIndex % 2) * 1.8),
-      z: laneByIndex[tank.spawnIndex] || 0,
-    };
+    return spawnLocation(tank.team, tank.spawnIndex);
   }
 
   for (const tank of allTanks) {
@@ -55559,13 +56610,21 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       ['sheep', 0.8, 2.8],
     ];
     const entityScale = WORLD_HALF / 17.28;
-    const placed = placements.map(([, x, z]) => [x * entityScale, z * entityScale]);
-    for (const [type, x, z] of placements) addEntity(type, x * entityScale, z * entityScale);
-    const riverSamples = Array.from({ length: 16 }, (_, index) => riverCurve.getPoint(index / 15));
+    const placed = [];
     const tankSpawnPoints = allTanks.map(tankSpawn);
-    const randomTypes = ['tree', 'tree', 'rock', 'bush', 'cow', 'sheep', 'house'];
+    for (const [type, x, z] of placements) {
+      const worldX = x * entityScale;
+      const worldZ = z * entityScale;
+      if (terrain.getSurfaceHeight(worldX, worldZ) <= BASE_HEIGHT + 0.1) continue;
+      if (nearWater(worldX, worldZ, 1.4)) continue;
+      if (terrain.heightmap.getRoad(worldX, worldZ) > 0.35) continue;
+      if (tankSpawnPoints.some((point) => Math.hypot(worldX - point.x, worldZ - point.z) < 3)) continue;
+      addEntity(type, worldX, worldZ);
+      placed.push([worldX, worldZ]);
+    }
+    const randomTypes = ['tree', 'tree', 'rock', 'bush', 'cow', 'sheep', 'house', 'farm'];
     let attempts = 0;
-    while (placed.length < 32 && attempts < 220) {
+    while (placed.length < 32 && attempts < 400) {
       attempts += 1;
       const angle = random() * Math.PI * 2;
       const radius = Math.sqrt(random()) * WORLD_HALF * 0.78;
@@ -55574,15 +56633,128 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       if (terrain.getSurfaceHeight(x, z) <= BASE_HEIGHT + 0.1) continue;
       if (Math.abs(z) < 2.2 && Math.abs(Math.abs(x) - TANK_START_X) < 3.5) continue;
       if (tankSpawnPoints.some((point) => Math.hypot(x - point.x, z - point.z) < 3)) continue;
-      if (riverSamples.some((point) => Math.hypot(x - point.x, z - point.z) < 2.2)) continue;
+      if (nearWater(x, z, 1.5)) continue;
+      if (terrain.heightmap.getRoad(x, z) > 0.35) continue;
       if (placed.some(([placedX, placedZ]) => Math.hypot(x - placedX, z - placedZ) < 2.4)) continue;
       const type = randomTypes[Math.floor(random() * randomTypes.length)];
       addEntity(type, x, z);
       placed.push([x, z]);
     }
+    for (const type of ['farm', 'house', 'rock', 'bush', 'cow']) {
+      if (entities.some((entity) => entity.type === type)) continue;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const angle = random() * Math.PI * 2;
+        const radius = Math.sqrt(random()) * WORLD_HALF * 0.76;
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        if (terrain.getSurfaceHeight(x, z) <= BASE_HEIGHT + 0.1) continue;
+        if (nearWater(x, z, 1.5) || terrain.heightmap.getRoad(x, z) > 0.35) continue;
+        if (tankSpawnPoints.some((point) => Math.hypot(x - point.x, z - point.z) < 3)) continue;
+        if (placed.some(([placedX, placedZ]) => Math.hypot(x - placedX, z - placedZ) < 2.4)) continue;
+        addEntity(type, x, z);
+        placed.push([x, z]);
+        break;
+      }
+    }
   }
 
+  const flowerPalette = [0xf2c14e, 0xe89a9a, 0xf0e6c8, 0xb7a4d8, 0xe58b68];
+  const flowerStems = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.025, 0.035, 0.36, 5),
+    new THREE.MeshStandardMaterial({ color: 0x4f7d4f, roughness: 0.9 }),
+    48,
+  );
+  const flowerPetals = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.075, 5, 4),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 }),
+    48 * 5,
+  );
+  const flowerCenters = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.045, 6, 4),
+    new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.8 }),
+    48,
+  );
+  const flowerDummy = new THREE.Object3D();
+  let flowerData = [];
+  for (const mesh of [flowerStems, flowerPetals, flowerCenters]) {
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
+  flowerStems.name = 'Flower stems';
+  flowerPetals.name = 'Flower petals';
+  flowerCenters.name = 'Flower centers';
+
+  function updateFlowerMatrices() {
+    flowerStems.count = flowerData.length;
+    flowerCenters.count = flowerData.length;
+    flowerPetals.count = flowerData.length * 5;
+    flowerData.forEach((flower, index) => {
+      const height = terrain.getSurfaceHeight(flower.x, flower.z);
+      const scale = waterDepthAt(flower.x, flower.z) > 0.08 ? 0 : flower.scale;
+      flowerDummy.position.set(flower.x, height + 0.18 * scale, flower.z);
+      flowerDummy.rotation.set(0, flower.rotation, 0);
+      flowerDummy.scale.set(scale, scale, scale);
+      flowerDummy.updateMatrix();
+      flowerStems.setMatrixAt(index, flowerDummy.matrix);
+      flowerDummy.position.set(flower.x, height + 0.38 * scale, flower.z);
+      flowerDummy.scale.set(scale, scale * 0.7, scale);
+      flowerDummy.updateMatrix();
+      flowerCenters.setMatrixAt(index, flowerDummy.matrix);
+      for (let petalIndex = 0; petalIndex < 5; petalIndex += 1) {
+        const angle = flower.rotation + petalIndex * Math.PI * 2 / 5;
+        flowerDummy.position.set(
+          flower.x + Math.cos(angle) * 0.075 * scale,
+          height + 0.38 * scale,
+          flower.z + Math.sin(angle) * 0.075 * scale,
+        );
+        flowerDummy.rotation.set(0, angle, 0);
+        flowerDummy.scale.set(scale, scale * 0.5, scale);
+        flowerDummy.updateMatrix();
+        flowerPetals.setMatrixAt(index * 5 + petalIndex, flowerDummy.matrix);
+      }
+    });
+    flowerStems.instanceMatrix.needsUpdate = true;
+    flowerPetals.instanceMatrix.needsUpdate = true;
+    flowerCenters.instanceMatrix.needsUpdate = true;
+  }
+
+  function createFlowers() {
+    flowerData = [];
+    const tankSpawnPoints = allTanks.map(tankSpawn);
+    let attempts = 0;
+    while (flowerData.length < 42 && attempts < 400) {
+      attempts += 1;
+      const angle = layoutRandom() * Math.PI * 2;
+      const radius = Math.sqrt(layoutRandom()) * WORLD_HALF * 0.78;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if (terrain.getSurfaceHeight(x, z) <= BASE_HEIGHT + 0.2) continue;
+      if (waterDepthAt(x, z) > 0.05) continue;
+      if (nearWater(x, z, 0.8)) continue;
+      if (tankSpawnPoints.some((point) => Math.hypot(x - point.x, z - point.z) < 1.4)) continue;
+      if (flowerData.some((flower) => Math.hypot(x - flower.x, z - flower.z) < 0.65)) continue;
+      if (terrain.heightmap.getRoad(x, z) > 0.65) continue;
+      flowerData.push({
+        x,
+        z,
+        scale: 0.75 + layoutRandom() * 0.55,
+        rotation: layoutRandom() * Math.PI * 2,
+        color: new THREE.Color(flowerPalette[Math.floor(layoutRandom() * flowerPalette.length)]),
+      });
+    }
+    flowerData.forEach((flower, index) => {
+      for (let petalIndex = 0; petalIndex < 5; petalIndex += 1) {
+        flowerPetals.setColorAt(index * 5 + petalIndex, flower.color);
+      }
+    });
+    if (flowerPetals.instanceColor) flowerPetals.instanceColor.needsUpdate = true;
+    updateFlowerMatrices();
+  }
+
+  buildRiverChannel();
   createEntities();
+  createFlowers();
 
   const targetMarker = new THREE.Mesh(
     new THREE.RingGeometry(0.42, 0.55, 32),
@@ -55650,16 +56822,19 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     mobilePlayerStatus.textContent = `You ${Math.max(0, Math.round(player.health))} HP`;
     playerHealth.textContent = `${Math.max(0, Math.round(player.health))} HP`;
     playerHealthBar.style.width = `${clamp(player.health, 0, 100)}%`;
+    mobilePlayerHealthBar.style.width = `${clamp(player.health, 0, 100)}%`;
     if (gameMode === '5v5') {
       mobileEnemyStatus.textContent = `Enemy ${livingTanksOnTeam('enemy').length}/5`;
       enemyName.textContent = 'Enemy team';
       enemyHealth.textContent = `${livingTanksOnTeam('enemy').length} / 5 tanks`;
       enemyHealthBar.style.width = `${teamHealthPercent('enemy')}%`;
+      mobileEnemyHealthBar.style.width = `${teamHealthPercent('enemy')}%`;
     } else {
       mobileEnemyStatus.textContent = `Enemy ${Math.max(0, Math.round(enemy.health))} HP`;
       enemyName.textContent = 'Enemy tank';
       enemyHealth.textContent = `${Math.max(0, Math.round(enemy.health))} HP`;
       enemyHealthBar.style.width = `${clamp(enemy.health, 0, 100)}%`;
+      mobileEnemyHealthBar.style.width = `${clamp(enemy.health, 0, 100)}%`;
     }
   }
 
@@ -55836,12 +57011,17 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     updateAudioButtons();
   }
 
-  function pauseAudio() {
+  function stopMusic() {
     if (musicTimer !== null) {
       window.clearInterval(musicTimer);
       musicTimer = null;
     }
     musicStarted = false;
+    if (masterGain) masterGain.gain.value = 0;
+  }
+
+  function pauseAudio() {
+    stopMusic();
     if (audioContext && audioContext.state === 'running' && typeof audioContext.suspend === 'function') {
       audioContext.suspend().then(updateAudioButtons).catch(updateAudioButtons);
     } else {
@@ -56029,6 +57209,15 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     } else if (type === 'panic') {
       effectTone(520, now, 0.18, 'sawtooth', 0.05, 760);
       effectTone(700, now + 0.12, 0.12, 'sawtooth', 0.035, 480);
+    } else if (type === 'victory') {
+      const victoryNotes = [523.25, 659.25, 783.99, 1046.5];
+      victoryNotes.forEach((frequency, index) => {
+        effectTone(frequency, now + index * 0.12, 0.24, 'triangle', 0.12);
+      });
+      [523.25, 659.25, 783.99].forEach((frequency) => {
+        effectTone(frequency, now + 0.48, 0.4, 'triangle', 0.07);
+      });
+      effectTone(261.63, now, 0.6, 'sine', 0.06);
     }
   }
 
@@ -56112,6 +57301,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const channel = noiseBuffer.getChannelData(0);
       for (let index = 0; index < channel.length; index += 1) channel[index] = Math.random() * 2 - 1;
     }
+    if (masterGain) masterGain.gain.value = musicEnabled ? 0.55 : 0;
+    if (sfxGain) sfxGain.gain.value = sfxEnabled ? 0.8 : 0;
     if (audioContext.state === 'suspended' || audioContext.state === 'interrupted') {
       audioContext.resume().then(() => {
         if (!audioContext || audioContext.state !== 'running') {
@@ -56783,9 +57974,13 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
   }
 
+  function playVictorySoundIfNeeded() {
+    if (livingTanksOnTeam('enemy').length === 0) playSoundEffect('victory');
+  }
+
   function finishGame() {
     phase = 'gameover';
-    pauseAudio();
+    stopMusic();
     clearProjectiles();
     charging = false;
     driveTarget = null;
@@ -56798,6 +57993,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     driveMarker.visible = false;
     const enemyAlive = livingTanksOnTeam('enemy').length;
     const playerWon = enemyAlive === 0;
+    playVictorySoundIfNeeded();
     if (gameMode === '5v5') {
       gameOverTitle.textContent = playerWon ? 'Your team wins' : 'Your team was eliminated';
       gameOverMessage.textContent = playerWon
@@ -56826,7 +58022,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const depth = 1.4 + power * 2.2;
     const previousCivilianHits = civilianHits;
     const changed = terrain.applyCrater(point, radius, depth);
-    rebuildRiver();
+    waterVersion += 1;
+    rebuildWaterVolume();
+    updateFlowerMatrices();
     addScorchMark(point.x, point.z, radius * 0.65);
     if (changed.length > 0) craterCount += 1;
     spawnEffect(point, radius);
@@ -57404,10 +58602,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   modeSelect.addEventListener('change', () => resetMatch());
   testButton.addEventListener('click', () => showTestResults(runTests()));
   document.addEventListener('pointerdown', () => {
-    if (phase !== 'start') ensureAudio();
+    if (phase === 'aim' || phase === 'charging') ensureAudio();
   }, true);
   document.addEventListener('keydown', () => {
-    if (phase !== 'start') ensureAudio();
+    if (phase === 'aim' || phase === 'charging') ensureAudio();
   }, true);
 
   window.addEventListener('keydown', (event) => {
@@ -57458,8 +58656,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     clearEffects();
     clearDrivingSmoke();
     clearScorchMarks();
+    createIslandLayout();
     terrain.reset(islandHeight);
-    rebuildRiver();
+    buildRiverChannel();
     gameMode = modeSelect.value === '5v5' ? '5v5' : '1v1';
     craterCount = 0;
     score = 0;
@@ -57472,6 +58671,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       tank.reloadRemaining = 0;
       tank.driveSpeed = 0;
       tank.smokeTimer = 0;
+      tank.inWater = false;
+      tank.wasInWater = false;
+      tank.waterDamageTimer = 0;
       tank.driveTarget = null;
       tank.driveMarker.visible = false;
       tank.ai.fireCooldown = 2.5 + random() * 2;
@@ -57506,6 +58708,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     gameOver.hidden = true;
     startScreen.hidden = !showStart;
     createEntities();
+    createFlowers();
     if (!showStart) {
       for (const tank of activeTanks()) {
         if (!tank.isPlayer) planTankMovement(tank);
@@ -57614,6 +58817,62 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       assert(teamBattle.filter((tank) => tank.team === 'player').length === 5, 'Expected five friendly tanks');
       assert(teamBattle.filter((tank) => tank.team === 'enemy').length === 5, 'Expected five enemy tanks');
       assert(teamBattle.filter((tank) => tank.isPlayer).length === 1, 'Expected one player-controlled tank');
+    });
+
+    test('Compact health bars track health', () => {
+      const oldMode = gameMode;
+      const oldPlayerHealth = player.health;
+      const oldEnemyHealth = enemy.health;
+      try {
+        gameMode = '1v1';
+        player.health = 37;
+        enemy.health = 62;
+        updateHealthDisplay();
+        assert(mobilePlayerHealthBar.style.width === '37%', 'Expected the player health bar to show 37 percent');
+        assert(mobileEnemyHealthBar.style.width === '62%', 'Expected the enemy health bar to show 62 percent');
+      } finally {
+        gameMode = oldMode;
+        player.health = oldPlayerHealth;
+        enemy.health = oldEnemyHealth;
+        updateHealthDisplay();
+      }
+    });
+
+    test('Enemy elimination triggers the victory SFX jingle', () => {
+      const oldMode = gameMode;
+      const oldEnemyHealth = enemy.health;
+      const oldAudioContext = audioContext;
+      const oldSfxGain = sfxGain;
+      const oldFirstFrame = firstFrame;
+      const oldSfxEnabled = sfxEnabled;
+      const oldEffectTone = effectTone;
+      const notes = [];
+      try {
+        gameMode = '1v1';
+        enemy.health = 0;
+        audioContext = { currentTime: 0 };
+        sfxGain = {};
+        firstFrame = false;
+        sfxEnabled = true;
+        effectTone = (frequency, time, duration, type, volume) => {
+          notes.push({ frequency, time, duration, type, volume });
+        };
+        playVictorySoundIfNeeded();
+        assert(notes.length === 8, `Expected eight victory tones, received ${notes.length}`);
+        assert(notes[3].frequency === 1046.5, 'Expected the victory jingle to reach its high note');
+        enemy.health = 100;
+        playVictorySoundIfNeeded();
+        assert(notes.length === 8, 'Expected a living enemy to suppress the victory jingle');
+      } finally {
+        gameMode = oldMode;
+        enemy.health = oldEnemyHealth;
+        audioContext = oldAudioContext;
+        sfxGain = oldSfxGain;
+        firstFrame = oldFirstFrame;
+        sfxEnabled = oldSfxEnabled;
+        effectTone = oldEffectTone;
+        updateHealthDisplay();
+      }
     });
 
     test('Team spawn points are on land', () => {
@@ -57733,20 +58992,153 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
     });
 
-    test('River, ocean, and birds are present', () => {
-      assert(riverWater.geometry.attributes.position.count > 100, 'Expected a river ribbon');
+    test('Volumetric water, ocean, and birds are present', () => {
+      assert(waterVolume.geometry.attributes.position.count > 0, 'Expected volumetric water geometry');
+      assert(waterVolume.geometry.attributes.moving, 'Expected moving and stagnant water data');
+      assert(waterVolume.geometry.attributes.flowDirection, 'Expected water flow directions');
       assert(ocean.name === 'Animated side ocean', 'Expected the ocean mesh');
       assert(birds.length >= 5, 'Expected several birds');
-      assert(riverUniforms.uTime && oceanUniforms.uTime, 'Expected animated water uniforms');
+      assert(waterUniforms.uTime && oceanUniforms.uTime, 'Expected animated water uniforms');
     });
 
-    test('River water stays above the terrain', () => {
-      const positions = riverWater.geometry.attributes.position;
-      for (let index = 0; index < positions.count; index += 1) {
-        const x = positions.getX(index);
-        const y = positions.getY(index);
-        const z = positions.getZ(index);
-        assert(y >= terrain.getSurfaceHeight(x, z) - 0.001, 'River water is below the terrain');
+    test('Mountain, lake, roads, and flowers are generated', () => {
+      assert(islandLayout.mountain.height >= 5, 'Expected a central mountain');
+      assert(islandLayout.lake.radius >= 3, 'Expected a lake basin');
+      assert(islandLayout.roads.length === 3, 'Expected a dirt road network');
+      assert(terrain.heightmap.road.some((value) => value > 0.5), 'Expected painted dirt roads');
+      assert(flowerData.length > 0, 'Expected flowers on the island');
+      assert(flowerPetals.count === flowerData.length * 5, 'Expected instanced flower petals');
+    });
+
+    test('River and lake outlet water never rise', () => {
+      assert(riverLevels.length === riverSegments + 1, 'Expected river water levels');
+      assert(lakeOutletLevels.length === riverSegments + 1, 'Expected lake outlet water levels');
+      for (let index = 1; index < riverLevels.length; index += 1) {
+        assert(riverLevels[index] <= riverLevels[index - 1] + 0.0001, 'River water flows uphill');
+        assert(lakeOutletLevels[index] <= lakeOutletLevels[index - 1] + 0.0001, 'Lake outlet water flows uphill');
+      }
+      assert(riverLevels[0] > riverLevels[riverLevels.length - 1], 'Expected a downhill river');
+      assert(lakeOutletLevels[0] > lakeOutletLevels[lakeOutletLevels.length - 1], 'Expected a lake outlet');
+      closeEnough(riverLevels[riverLevels.length - 1], BASE_HEIGHT + 0.15);
+      closeEnough(lakeOutletLevels[lakeOutletLevels.length - 1], BASE_HEIGHT + 0.15);
+    });
+
+    test('Water flows downhill into depressions', () => {
+      const heightmap = terrain.heightmap;
+      const oldHeights = heightmap.heights.slice();
+      const oldWater = heightmap.water.slice();
+      const oldFloodable = heightmap.floodable.slice();
+      const oldDepression = heightmap.depression.slice();
+      const oldDepressionDistance = heightmap.depressionDistance.slice();
+      const oldFlow = heightmap.flow.slice();
+      const oldFlowX = heightmap.flowX.slice();
+      const oldFlowZ = heightmap.flowZ.slice();
+      const oldChannel = heightmap.channel.slice();
+      const oldChannelId = heightmap.channelId.slice();
+      const oldChannelProgress = heightmap.channelProgress.slice();
+      const oldChannelTangentX = heightmap.channelTangentX.slice();
+      const oldChannelTangentZ = heightmap.channelTangentZ.slice();
+      const oldDamage = heightmap.damage.slice();
+      try {
+        heightmap.water.fill(0);
+        heightmap.floodable.fill(0);
+        heightmap.channel.fill(0);
+        heightmap.channelId.fill(0);
+        heightmap.channelProgress.fill(-1);
+        heightmap.damage.fill(0);
+        heightmap.depression.fill(0);
+        heightmap.depressionDistance.fill(9999);
+        const x = 12;
+        const z = 12;
+        const index = heightmap.index(x, z);
+        const neighbor = heightmap.index(x + 1, z);
+        heightmap.floodable[index] = 1;
+        heightmap.floodable[neighbor] = 1;
+        heightmap.depressionDistance[index] = 2;
+        heightmap.depressionDistance[neighbor] = 1;
+        heightmap.heights[index] = 2;
+        heightmap.heights[neighbor] = 1;
+        heightmap.water[index] = 1;
+        flowWater();
+        assert(heightmap.water[neighbor] > 0, 'Expected water to fill the lower cell');
+        assert(heightmap.water[index] < 1, 'Expected water to leave the higher cell');
+        heightmap.water.fill(0);
+        heightmap.heights[index] = 1;
+        heightmap.heights[neighbor] = 5;
+        heightmap.water[index] = 1;
+        flowWater();
+        assert(heightmap.water[neighbor] === 0, 'Expected water not to flow uphill');
+        heightmap.water.fill(0);
+        heightmap.depression.fill(0);
+        heightmap.channel[index] = 1;
+        heightmap.channelId[index] = 1;
+        heightmap.channelProgress[index] = 5;
+        heightmap.channel[neighbor] = 0;
+        heightmap.channelProgress[neighbor] = -1;
+        heightmap.depression[neighbor] = 1;
+        heightmap.heights[index] = 2;
+        heightmap.heights[neighbor] = 5;
+        heightmap.water[index] = 1;
+        flowWater();
+        assert(heightmap.water[neighbor] === 0, 'Expected a nearby depression not to divert the channel');
+        heightmap.heights[neighbor] = 1;
+        heightmap.water.fill(0);
+        heightmap.water[index] = 1;
+        flowWater();
+        assert(heightmap.water[neighbor] > 0, 'Expected downhill overflow to leave the channel');
+      } finally {
+        heightmap.heights.set(oldHeights);
+        heightmap.water.set(oldWater);
+        heightmap.floodable.set(oldFloodable);
+        heightmap.depression.set(oldDepression);
+        heightmap.depressionDistance.set(oldDepressionDistance);
+        heightmap.flow.set(oldFlow);
+        heightmap.flowX.set(oldFlowX);
+        heightmap.flowZ.set(oldFlowZ);
+        heightmap.channel.set(oldChannel);
+        heightmap.channelId.set(oldChannelId);
+        heightmap.channelProgress.set(oldChannelProgress);
+        heightmap.channelTangentX.set(oldChannelTangentX);
+        heightmap.channelTangentZ.set(oldChannelTangentZ);
+        heightmap.damage.set(oldDamage);
+        terrain.rebuild();
+        rebuildWaterVolume();
+      }
+    });
+
+    test('Tanks take damage in water', () => {
+      const heightmap = terrain.heightmap;
+      const index = waterCellIndex(player.x, player.z);
+      const oldMode = gameMode;
+      const oldPhase = phase;
+      const oldPlayerHealth = player.health;
+      const oldEnemyHealth = enemy.health;
+      const oldWater = index >= 0 ? heightmap.water[index] : 0;
+      const oldInWater = player.inWater;
+      const oldWasInWater = player.wasInWater;
+      const oldTimer = player.waterDamageTimer;
+      const oldStatus = statusMessage.textContent;
+      try {
+        assert(index >= 0, 'Expected the player to be inside the water grid');
+        gameMode = '1v1';
+        phase = 'aim';
+        player.health = 100;
+        enemy.health = 100;
+        heightmap.water[index] = 1;
+        updateTankWaterDamage(0.5);
+        assert(player.inWater, 'Expected the tank to be marked as in water');
+        assert(player.health < 100, 'Expected water to damage the tank');
+      } finally {
+        gameMode = oldMode;
+        phase = oldPhase;
+        player.health = oldPlayerHealth;
+        enemy.health = oldEnemyHealth;
+        if (index >= 0) heightmap.water[index] = oldWater;
+        player.inWater = oldInWater;
+        player.wasInWater = oldWasInWater;
+        player.waterDamageTimer = oldTimer;
+        statusMessage.textContent = oldStatus;
+        updateHUD();
       }
     });
 
@@ -57792,6 +59184,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       updateDrivingSmoke(Math.min(realDt, 0.2));
       updateEnemyAI(Math.min(realDt, 0.2));
       updateProjectiles(Math.min(frameDt, 0.5));
+      updateWater(Math.min(realDt, 0.2));
+      updateTankWaterDamage(Math.min(realDt, 0.2));
       updateEffects(dt);
       updateEntities(dt);
       updateScorchMarks();
@@ -57803,7 +59197,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     updateTimeDisplay();
     updateBirds();
     oceanUniforms.uTime.value = reducedMotion ? 0 : elapsed;
-    riverUniforms.uTime.value = reducedMotion ? 0 : elapsed;
+    waterUniforms.uTime.value = reducedMotion ? 0 : elapsed;
     for (const cloud of clouds) {
       cloud.material.uniforms.uTime.value = elapsed;
       cloud.material.uniforms.uCameraPosition.value.copy(camera.position);
@@ -57879,7 +59273,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       birdCount: birds.length,
       riverSegments,
       oceanPresent: Boolean(ocean),
-      riverPresent: Boolean(riverWater && riverWater.geometry.attributes.position),
+      waterPresent: Boolean(waterVolume.geometry.attributes.position),
+      wetWaterCells: waterVolume.userData.wetCells || 0,
+      movingWaterCells: waterVolume.userData.movingCells || 0,
       shotNumber,
       score,
       civilianHits,
@@ -57951,7 +59347,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const changed = terrain.applyCrater(new THREE.Vector3(x, terrain.getSurfaceHeight(x, z), z), radius, depth);
       if (changed.length > 0) {
         craterCount += 1;
-        rebuildRiver();
+        waterVersion += 1;
+        rebuildWaterVolume();
+        updateFlowerMatrices();
       }
       for (const tank of activeTanks()) updateTankPosition(tank);
       updateTerrainDisplay();

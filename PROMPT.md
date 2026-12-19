@@ -15,6 +15,14 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 - Added compact phone layouts, fullscreen controls, independent music and SFX toggles, and removed advanced controls from the visible HUD.
 - Removed unnecessary interface elements and kept a compact status line, firing control, and utility buttons.
 - Made the camera follow the player tank at a closer distance.
+- Added compact HP labels and health bars for both sides; the 5 vs 5 enemy bar shows average team health.
+- Added a victory jingle when the enemy team is eliminated, with music stopping independently of SFX.
+- Added a randomized central mountain, a carved downhill river channel, and a lake basin.
+- Replaced the river ribbon with volumetric water that distinguishes moving channels from stagnant pools.
+- Added breach-limited flooding, tank damage in water, dirt roads, and small flowers.
+- Made the mountain slightly off center and generated a narrow river and a separate lake outlet to the coast without requiring a river-lake connection.
+- Routed roads around water and steep slopes, and kept buildings, wildlife, and flowers clear of water corridors.
+- Aligned shared terrain and water corners, added subtle cell lines and a beveled coast, and allowed driveable coastal beach transitions.
 
 ## Publish scope
 

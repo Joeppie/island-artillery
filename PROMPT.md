@@ -22,7 +22,17 @@ Build a self-contained 3D browser artillery game with real-time combat, destruct
 - Added breach-limited flooding, tank damage in water, dirt roads, and small flowers.
 - Made the mountain slightly off center and generated a narrow river and a separate lake outlet to the coast without requiring a river-lake connection.
 - Routed roads around water and steep slopes, and kept buildings, wildlife, and flowers clear of water corridors.
-- Aligned shared terrain and water corners, added subtle cell lines and a beveled coast, and allowed driveable coastal beach transitions.
+- Added subtle interior cell lines and driveable coastal beach transitions.
+- Rebuilt the visible terrain and water with interpolated shared vertices, smoothed the outer coast, and kept carved river beds above the ocean mask.
+- Improved bird models with jointed feather wings, beaks, eyes, tails, and flapping animation, and improved sheep with rounded wool, faces, legs, hooves, and idle and panic animation.
+- Constrained the river and lake outlet to flow across the team axis instead of toward either spawn.
+- Added a restrained procedural tank rumble and filtered track noise with speed dependence, distance attenuation, panning, fade-out, and SFX mute support.
+- Clipped terrain and river-water fragments at the ocean surface and separated their depth handling to prevent Z fighting at shorelines.
+- Added tapered trunks, branching limbs, and layered foliage to trees; added gabled roofs, framed windows, doors, chimneys, and foundations to houses; and added rounded bodies, patches, horns, legs, and tails to cows.
+- Added flower wilting after tank contact, with a short bend-and-flatten animation and persistent crushed remains until Reset.
+- Added tank wheel hubs, side armor, headlights, exhaust pipes, turret markings, and antenna details while preserving the existing hitboxes.
+- Reused house window assemblies and improved houses with roof trim, porches, and window boxes. Improved farm fields with planted rows, furrows, side fencing, and a water trough.
+- Added destructible boulders along river and lake-outlet channels, plus decorative shells on dry coastal beaches that do not affect shots or scoring.
 
 ## Publish scope
 

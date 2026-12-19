@@ -54498,8 +54498,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   const GRAVITY = 9.8;
   const BASE_HEIGHT = -3;
-  const GRID_SIZE = 91;
-  const CELL_SIZE = 0.72;
+  const OCEAN_LEVEL = BASE_HEIGHT + 0.75;
+  const GRID_SIZE = 121;
+  const CELL_SIZE = 0.54;
   const WORLD_HALF = ((GRID_SIZE - 1) * CELL_SIZE) / 2;
   const MAX_STEP = 1.25;
   const TANK_START_X = WORLD_HALF * 0.63;
@@ -54578,8 +54579,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         break;
       }
     }
-    const riverAngle = Math.atan2(mountain.z, mountain.x) + (layoutRandom() - 0.5) * 1.2;
-    const lakeOutletAngle = Math.atan2(lake.z, lake.x) + (layoutRandom() - 0.5) * 1.2;
+    const crossTeamAngle = (centerZ) => {
+      const direction = Math.abs(centerZ) > 1 ? Math.sign(centerZ) : (layoutRandom() < 0.5 ? -1 : 1);
+      return direction * Math.PI / 2 + (layoutRandom() - 0.5) * 0.55;
+    };
+    const riverAngle = crossTeamAngle(mountain.z);
+    const lakeOutletAngle = crossTeamAngle(lake.z);
     const roads = [
       [spawnLocation('player', 0), spawnLocation('enemy', 0)],
       [spawnLocation('player', 1), spawnLocation('enemy', 3)],
@@ -54650,7 +54655,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const angle = Math.atan2(normalizedZ, normalizedX);
     const coastNoise = (smoothNoise(Math.cos(angle) * 2 + 10, Math.sin(angle) * 2 + 20) - 0.5) * 0.16;
     const distance = Math.sqrt(normalizedX * normalizedX + normalizedZ * normalizedZ) + coastNoise;
-    if (distance > 1.08 || !islandLayout) return BASE_HEIGHT;
+    if (!islandLayout) return BASE_HEIGHT;
+    if (distance > 1.08) return BASE_HEIGHT - (distance - 1.08) * 6;
     const broadNoise = (smoothNoise(x * 0.16 + 30, z * 0.16 - 20) - 0.5) * 1.25;
     const detailNoise = (smoothNoise(x * 0.48 - 15, z * 0.48 + 30) - 0.5) * 0.4;
     const hill = Math.sin(x * 0.25 + z * 0.2) * 0.3;
@@ -54686,7 +54692,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     }
     if (distance > 0.84) {
       const coastBlend = clamp((1.08 - distance) / 0.24, 0, 1);
-      height = Math.max(BASE_HEIGHT, Math.round(BASE_HEIGHT + (height - BASE_HEIGHT) * coastBlend));
+      const coastalHeight = BASE_HEIGHT + (height - BASE_HEIGHT) * coastBlend;
+      height = Math.max(BASE_HEIGHT, coastalHeight);
     }
     return height;
   }
@@ -54829,6 +54836,15 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         metalness: 0,
         side: THREE.DoubleSide,
       });
+      this.material.onBeforeCompile = (shader) => {
+        shader.uniforms.uOceanLevel = { value: OCEAN_LEVEL };
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainWorldPosition;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerrainWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float uOceanLevel;\nvarying vec3 vTerrainWorldPosition;')
+          .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vTerrainWorldPosition.y <= uOceanLevel + 0.001) discard;');
+      };
       this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
       this.mesh.name = 'Shared-vertex voxel terrain';
       this.mesh.castShadow = false;
@@ -54863,23 +54879,33 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       };
     }
 
-    getSurfaceHeight(x, z) {
-      const gridX = x / this.cell + this.size / 2;
-      const gridZ = z / this.cell + this.size / 2;
-      if (gridX < 0 || gridZ < 0 || gridX > this.size || gridZ > this.size) return BASE_HEIGHT;
-      const x0 = Math.floor(gridX);
-      const z0 = Math.floor(gridZ);
-      const x1 = Math.min(this.size, x0 + 1);
-      const z1 = Math.min(this.size, z0 + 1);
-      const tx = gridX - x0;
-      const tz = gridZ - z0;
-      const h00 = this.cornerHeights[this.cornerIndex(x0, z0)];
-      const h10 = this.cornerHeights[this.cornerIndex(x1, z0)];
-      const h01 = this.cornerHeights[this.cornerIndex(x0, z1)];
-      const h11 = this.cornerHeights[this.cornerIndex(x1, z1)];
+    sampleAttribute(values, x, z, fallback = 0) {
+      const gridX = x / this.cell + (this.size - 1) / 2;
+      const gridZ = z / this.cell + (this.size - 1) / 2;
+      if (gridX < -0.5 || gridZ < -0.5 || gridX > this.size - 0.5 || gridZ > this.size - 0.5) return fallback;
+      const clampedX = clamp(gridX, 0, this.size - 1);
+      const clampedZ = clamp(gridZ, 0, this.size - 1);
+      const x0 = Math.floor(clampedX);
+      const z0 = Math.floor(clampedZ);
+      const x1 = Math.min(this.size - 1, x0 + 1);
+      const z1 = Math.min(this.size - 1, z0 + 1);
+      const tx = clampedX - x0;
+      const tz = clampedZ - z0;
+      const h00 = values[this.heightmap.index(x0, z0)];
+      const h10 = values[this.heightmap.index(x1, z0)];
+      const h01 = values[this.heightmap.index(x0, z1)];
+      const h11 = values[this.heightmap.index(x1, z1)];
       const back = h00 + (h10 - h00) * tx;
       const front = h01 + (h11 - h01) * tx;
       return back + (front - back) * tz;
+    }
+
+    sampleHeight(x, z) {
+      return this.sampleAttribute(this.heightmap.heights, x, z, BASE_HEIGHT);
+    }
+
+    getSurfaceHeight(x, z) {
+      return this.sampleHeight(x, z);
     }
 
     rebuild() {
@@ -54887,7 +54913,6 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const colors = [];
       const indices = [];
       const topColor = new THREE.Color();
-      const sideColor = new THREE.Color();
       const craterColor = new THREE.Color(0x554b40);
       const dirtColor = new THREE.Color(0x9a7652);
       const rockColor = new THREE.Color(0x7b8178);
@@ -54897,100 +54922,64 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
       for (let z = 0; z <= this.size; z += 1) {
         for (let x = 0; x <= this.size; x += 1) {
-          let landHeightSum = 0;
-          let channelHeightSum = 0;
-          let channelCount = 0;
-          let damageSum = 0;
-          let roadSum = 0;
-          let channelWeight = 0;
-          let landCount = 0;
-          let sampleCount = 0;
-          for (let offsetZ = -1; offsetZ <= 0; offsetZ += 1) {
-            for (let offsetX = -1; offsetX <= 0; offsetX += 1) {
-              const cellX = x + offsetX;
-              const cellZ = z + offsetZ;
-              if (cellX < 0 || cellZ < 0 || cellX >= this.size || cellZ >= this.size) continue;
-              const cellIndex = this.heightmap.index(cellX, cellZ);
-              const height = this.heightmap.heights[cellIndex];
-              damageSum += this.heightmap.damage[cellIndex];
-              roadSum += this.heightmap.road[cellIndex];
-              if (this.heightmap.channel[cellIndex] > 0) {
-                channelWeight += this.heightmap.channel[cellIndex];
-                if (height > BASE_HEIGHT) {
-                  channelCount += 1;
-                  channelHeightSum += height;
-                }
-              }
-              sampleCount += 1;
-              if (height > BASE_HEIGHT) {
-                landCount += 1;
-                landHeightSum += height;
-              }
-            }
-          }
-          const averageHeight = channelCount > 0
-            ? channelHeightSum / channelCount
-            : landCount > 0 ? landHeightSum / landCount : BASE_HEIGHT;
-          const cornerHeight = Math.max(BASE_HEIGHT, Math.round(averageHeight * 4) / 4);
-          const cornerIndex = this.cornerIndex(x, z);
-          this.cornerHeights[cornerIndex] = cornerHeight;
-          const corner = this.cornerPoint(x, z, cornerHeight);
-          positions.push(corner.x, corner.y, corner.z);
-          const averageLandHeight = landCount > 0 ? landHeightSum / landCount : 0;
-          topColor.set(averageLandHeight <= 1 ? 0xb2a36d : 0x82a86a);
-          topColor.multiplyScalar(0.94 + ((x * 17 + z * 31) % 13) / 100);
-          if (sampleCount > 0) topColor.lerp(dirtColor, (roadSum / sampleCount) * 0.86);
-          if (channelWeight > 0) topColor.lerp(channelColor, clamp(channelWeight / sampleCount, 0, 1) * 0.55);
-          if (averageLandHeight > 4) topColor.lerp(rockColor, clamp((averageLandHeight - 4) / 6, 0, 0.7));
-          if (sampleCount > 0) topColor.lerp(craterColor, (damageSum / sampleCount) * 0.58);
+          const corner = this.cornerPoint(x, z, 0);
+          this.cornerHeights[this.cornerIndex(x, z)] = this.sampleHeight(corner.x, corner.z);
+        }
+      }
+
+      const cellVisible = new Uint8Array(this.size * this.size);
+      for (let z = 0; z < this.size; z += 1) {
+        for (let x = 0; x < this.size; x += 1) {
+          const visible = Math.max(
+            this.cornerHeights[this.cornerIndex(x, z)],
+            this.cornerHeights[this.cornerIndex(x + 1, z)],
+            this.cornerHeights[this.cornerIndex(x + 1, z + 1)],
+            this.cornerHeights[this.cornerIndex(x, z + 1)],
+          ) > BASE_HEIGHT + 0.001;
+          cellVisible[this.heightmap.index(x, z)] = visible ? 1 : 0;
+        }
+      }
+
+      const subdivisions = 3;
+      const visualSize = this.size * subdivisions;
+      const visualCell = this.cell / subdivisions;
+      const visualStride = visualSize + 1;
+      const visualHeights = new Float32Array(visualStride * visualStride);
+      for (let z = 0; z <= visualSize; z += 1) {
+        for (let x = 0; x <= visualSize; x += 1) {
+          const worldX = (x - visualSize / 2) * visualCell;
+          const worldZ = (z - visualSize / 2) * visualCell;
+          const height = this.sampleHeight(worldX, worldZ);
+          visualHeights[z * visualStride + x] = height;
+          positions.push(worldX, height, worldZ);
+          const road = this.sampleAttribute(this.heightmap.road, worldX, worldZ);
+          const damage = this.sampleAttribute(this.heightmap.damage, worldX, worldZ);
+          const channel = this.sampleAttribute(this.heightmap.channel, worldX, worldZ);
+          const colorX = Math.floor(x / subdivisions);
+          const colorZ = Math.floor(z / subdivisions);
+          topColor.set(height <= 1 ? 0xb2a36d : 0x82a86a);
+          topColor.multiplyScalar(0.94 + ((colorX * 17 + colorZ * 31) % 13) / 100);
+          topColor.lerp(dirtColor, road * 0.86);
+          topColor.lerp(channelColor, clamp(channel, 0, 1) * 0.55);
+          if (height > 4) topColor.lerp(rockColor, clamp((height - 4) / 6, 0, 0.7));
+          topColor.lerp(craterColor, damage * 0.58);
           colors.push(topColor.r, topColor.g, topColor.b);
         }
       }
 
-      for (let z = 0; z < this.size; z += 1) {
-        for (let x = 0; x < this.size; x += 1) {
-          if (this.heightAt(x, z) <= BASE_HEIGHT + 0.001) continue;
-          const c00 = this.cornerIndex(x, z);
-          const c10 = this.cornerIndex(x + 1, z);
-          const c11 = this.cornerIndex(x + 1, z + 1);
-          const c01 = this.cornerIndex(x, z + 1);
-          indices.push(c00, c01, c11, c00, c11, c10);
-        }
-      }
-
-      const addSideQuad = (a, b, c, d, color) => {
-        const offset = positions.length / 3;
-        for (const point of [a, b, c, d]) {
-          positions.push(point.x, point.y, point.z);
-          colors.push(color.r, color.g, color.b);
-        }
-        indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
-      };
-
-      for (let z = 0; z < this.size; z += 1) {
-        for (let x = 0; x < this.size; x += 1) {
-          const height = this.heightAt(x, z);
-          if (height <= BASE_HEIGHT + 0.001) continue;
-          const damage = this.heightmap.damage[this.heightmap.index(x, z)];
-          sideColor.set(height <= 1 ? 0x8a7656 : 0x6b5b49);
-          if (damage > 0) sideColor.lerp(craterColor, damage * 0.55);
-          const edges = [
-            { neighbor: this.heightAt(x, z - 1), a: [x, z], b: [x + 1, z], dx: 0, dz: -1 },
-            { neighbor: this.heightAt(x + 1, z), a: [x + 1, z], b: [x + 1, z + 1], dx: 1, dz: 0 },
-            { neighbor: this.heightAt(x, z + 1), a: [x + 1, z + 1], b: [x, z + 1], dx: 0, dz: 1 },
-            { neighbor: this.heightAt(x - 1, z), a: [x, z + 1], b: [x, z], dx: -1, dz: 0 },
-          ];
-          for (const edge of edges) {
-            if (edge.neighbor > BASE_HEIGHT + 0.001) continue;
-            const topA = this.cornerPoint(edge.a[0], edge.a[1], this.cornerHeights[this.cornerIndex(edge.a[0], edge.a[1])]);
-            const topB = this.cornerPoint(edge.b[0], edge.b[1], this.cornerHeights[this.cornerIndex(edge.b[0], edge.b[1])]);
-            const lipA = this.cornerPoint(edge.a[0], edge.a[1], Math.max(BASE_HEIGHT + 0.05, topA.y - 0.45));
-            const lipB = this.cornerPoint(edge.b[0], edge.b[1], Math.max(BASE_HEIGHT + 0.05, topB.y - 0.45));
-            const oceanA = this.cornerPoint(edge.a[0] + edge.dx * 1.3, edge.a[1] + edge.dz * 1.3, BASE_HEIGHT + 0.05);
-            const oceanB = this.cornerPoint(edge.b[0] + edge.dx * 1.3, edge.b[1] + edge.dz * 1.3, BASE_HEIGHT + 0.05);
-            addSideQuad(lipA, lipB, topB, topA, sideColor);
-            addSideQuad(oceanA, oceanB, lipB, lipA, sideColor);
-          }
+      for (let z = 0; z < visualSize; z += 1) {
+        for (let x = 0; x < visualSize; x += 1) {
+          const c00 = z * visualStride + x;
+          const c10 = c00 + 1;
+          const c11 = c00 + visualStride + 1;
+          const c01 = c00 + visualStride;
+          const visible = Math.max(
+            visualHeights[c00],
+            visualHeights[c10],
+            visualHeights[c11],
+            visualHeights[c01],
+          ) > BASE_HEIGHT + 0.001;
+          if (visible) indices.push(c00, c01, c11, c00, c11, c10);
         }
       }
 
@@ -55006,17 +54995,29 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       if (this.parent) {
         const edgePositions = [];
         const addEdge = (ax, az, bx, bz) => {
-          const a = this.cornerPoint(ax, az, this.cornerHeights[this.cornerIndex(ax, az)] + 0.035);
-          const b = this.cornerPoint(bx, bz, this.cornerHeights[this.cornerIndex(bx, bz)] + 0.035);
+          const a = this.cornerPoint(ax, az, 0);
+          const b = this.cornerPoint(bx, bz, 0);
+          a.y = this.getSurfaceHeight(a.x, a.z) + 0.035;
+          b.y = this.getSurfaceHeight(b.x, b.z) + 0.035;
           edgePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
         };
         for (let z = 0; z < this.size; z += 1) {
           for (let x = 0; x < this.size; x += 1) {
-            if (this.heightAt(x, z) <= BASE_HEIGHT + 0.001) continue;
+            if (!cellVisible[this.heightmap.index(x, z)]) continue;
+            const corners = [
+              this.cornerHeights[this.cornerIndex(x, z)],
+              this.cornerHeights[this.cornerIndex(x + 1, z)],
+              this.cornerHeights[this.cornerIndex(x + 1, z + 1)],
+              this.cornerHeights[this.cornerIndex(x, z + 1)],
+            ];
+            const coastal = corners.some((height) => height < OCEAN_LEVEL + 0.05)
+              || (x > 0 && !cellVisible[this.heightmap.index(x - 1, z)])
+              || (x + 1 < this.size && !cellVisible[this.heightmap.index(x + 1, z)])
+              || (z > 0 && !cellVisible[this.heightmap.index(x, z - 1)])
+              || (z + 1 < this.size && !cellVisible[this.heightmap.index(x, z + 1)]);
+            if (coastal) continue;
             addEdge(x, z, x + 1, z);
             addEdge(x, z, x, z + 1);
-            if (this.heightAt(x + 1, z) <= BASE_HEIGHT + 0.001) addEdge(x + 1, z, x + 1, z + 1);
-            if (this.heightAt(x, z + 1) <= BASE_HEIGHT + 0.001) addEdge(x, z + 1, x + 1, z + 1);
           }
         }
         const edgeGeometry = new THREE.BufferGeometry();
@@ -55179,11 +55180,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         }
       `,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
   ocean.name = 'Animated side ocean';
   ocean.rotation.x = -Math.PI / 2;
-  ocean.position.y = BASE_HEIGHT + 0.75;
+  ocean.position.y = OCEAN_LEVEL;
   ocean.renderOrder = 1;
   scene.add(ocean);
 
@@ -55299,26 +55303,65 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   addCloud(8, 10, -8, 16, 5, 8, 0.08);
 
   const birds = [];
-  const birdMaterial = new THREE.MeshBasicMaterial({ color: 0x263b42, side: THREE.DoubleSide });
+  const birdMaterials = {
+    body: new THREE.MeshStandardMaterial({ color: 0x304b59, roughness: 0.78, flatShading: true }),
+    wing: new THREE.MeshStandardMaterial({ color: 0x486872, roughness: 0.82, flatShading: true, side: THREE.DoubleSide }),
+    tip: new THREE.MeshStandardMaterial({ color: 0x78909a, roughness: 0.85, flatShading: true, side: THREE.DoubleSide }),
+    belly: new THREE.MeshStandardMaterial({ color: 0xa7b4b1, roughness: 0.9, flatShading: true }),
+    beak: new THREE.MeshStandardMaterial({ color: 0xd6a24a, roughness: 0.7, flatShading: true }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x14242b, roughness: 0.8 }),
+    eye: new THREE.MeshStandardMaterial({ color: 0xf4f1df, roughness: 0.5 }),
+  };
   function addBird(x, y, z, scale, phase) {
     const group = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 7, 5), birdMaterial);
-    body.scale.set(1.8, 0.62, 0.62);
-    group.add(body);
-    const leftWing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.9), birdMaterial);
-    leftWing.position.z = -0.43;
-    group.add(leftWing);
-    const rightWing = leftWing.clone();
-    rightWing.position.z = 0.43;
-    group.add(rightWing);
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 5), birdMaterial);
-    beak.rotation.z = -Math.PI / 2;
-    beak.position.x = 0.38;
-    group.add(beak);
+    const part = (geometry, material, px, py, pz, rotation = [0, 0, 0], parent = group) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(px, py, pz);
+      mesh.rotation.set(...rotation);
+      parent.add(mesh);
+      return mesh;
+    };
+    const body = part(new THREE.SphereGeometry(0.22, 10, 6), birdMaterials.body, 0, 0, 0);
+    body.scale.set(1.55, 0.72, 0.72);
+    const belly = part(new THREE.SphereGeometry(0.18, 9, 5), birdMaterials.belly, 0.03, -0.09, 0);
+    belly.scale.set(1.35, 0.45, 0.65);
+    const head = part(new THREE.SphereGeometry(0.16, 9, 6), birdMaterials.body, 0.29, 0.09, 0);
+    head.scale.set(1, 0.9, 0.9);
+    part(new THREE.ConeGeometry(0.065, 0.2, 6), birdMaterials.beak, 0.47, 0.07, 0, [0, 0, -Math.PI / 2]);
+    for (const side of [-1, 1]) {
+      part(new THREE.SphereGeometry(0.035, 6, 4), birdMaterials.eye, 0.36, 0.15, side * 0.105);
+      part(new THREE.SphereGeometry(0.018, 6, 4), birdMaterials.dark, 0.385, 0.15, side * 0.115);
+    }
+    const tail = part(new THREE.ConeGeometry(0.12, 0.3, 6), birdMaterials.wing, -0.34, 0.02, 0, [0, 0, Math.PI / 2]);
+    tail.scale.set(0.8, 0.8, 0.55);
+    const makeWing = (side) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(-0.03, 0.06, side * 0.11);
+      group.add(pivot);
+      const shape = new THREE.Shape();
+      shape.moveTo(-0.18, 0);
+      shape.lineTo(0.22, -side * 0.12);
+      shape.lineTo(0.08, -side * 0.48);
+      shape.lineTo(-0.12, -side * 0.82);
+      shape.lineTo(-0.34, -side * 0.48);
+      shape.closePath();
+      const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.045, bevelEnabled: false });
+      geometry.rotateX(-Math.PI / 2);
+      geometry.translate(0, -0.0225, 0);
+      part(geometry, birdMaterials.wing, 0, 0, 0, [0, 0, 0], pivot);
+      const tip = part(new THREE.SphereGeometry(0.18, 7, 4), birdMaterials.tip, -0.1, -0.005, side * 0.58, [0, 0, 0], pivot);
+      tip.scale.set(1.1, 0.12, 0.65);
+      return pivot;
+    };
+    const leftWing = makeWing(-1);
+    const rightWing = makeWing(1);
+    for (const side of [-1, 1]) {
+      part(new THREE.CylinderGeometry(0.018, 0.025, 0.16, 5), birdMaterials.dark, -0.12, -0.16, side * 0.07, [0, 0, Math.PI / 2]);
+    }
     group.position.set(x, y, z);
     group.scale.setScalar(scale);
     scene.add(group);
-    birds.push({ group, leftWing, rightWing, centerX: x, centerZ: z, height: y, phase, scale });
+    birds.push({ group, leftWing, rightWing, body, head, tail, centerX: x, centerZ: z, height: y, phase, scale });
   }
   addBird(-8, 7.8, -5, 1.25, 0.2);
   addBird(-4, 9.2, -9, 1.0, 1.4);
@@ -55341,7 +55384,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   let lakeOutletSamples = [];
   const waterChannels = [];
   const riverSegments = 96;
-  const waterUniforms = { uTime: { value: 0 } };
+  const waterUniforms = { uTime: { value: 0 }, uOceanLevel: { value: OCEAN_LEVEL } };
   const waterVolume = new THREE.Mesh(
     new THREE.BufferGeometry(),
     new THREE.ShaderMaterial({
@@ -55365,11 +55408,13 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       `,
       fragmentShader: `
         uniform float uTime;
+        uniform float uOceanLevel;
         varying vec3 vWorldPosition;
         varying float vMoving;
         varying vec2 vFlowDirection;
         varying vec3 vWaterColor;
         void main() {
+          if (vWorldPosition.y <= uOceanLevel + 0.001) discard;
           float stagnantWave = sin(vWorldPosition.x * 2.0 + vWorldPosition.z * 1.7 + uTime * 1.1) * 0.5 + 0.5;
           vec2 direction = length(vFlowDirection) > 0.001 ? normalize(vFlowDirection) : vec2(1.0, 0.0);
           float movingWave = sin(dot(vWorldPosition.xz, direction) * 6.0 - uTime * 2.0 + sin(vWorldPosition.x * 1.7 + vWorldPosition.z * 1.3) * 2.0) * 0.5 + 0.5;
@@ -55383,6 +55428,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       `,
       transparent: true,
       depthWrite: false,
+      depthFunc: THREE.LessDepth,
       side: THREE.DoubleSide,
     }),
   );
@@ -55432,7 +55478,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     function nearestOpenCell(x, z) {
       const centerX = clamp(Math.round(x / heightmap.cell + (size - 1) / 2), 0, size - 1);
       const centerZ = clamp(Math.round(z / heightmap.cell + (size - 1) / 2), 0, size - 1);
-      for (let radius = 0; radius <= 8; radius += 1) {
+      for (let radius = 0; radius <= 10; radius += 1) {
         for (let dz = -radius; dz <= radius; dz += 1) {
           for (let dx = -radius; dx <= radius; dx += 1) {
             if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
@@ -55545,8 +55591,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         if (nearWater(point.x, point.z, 0.25)) continue;
         const centerX = Math.floor(point.x / heightmap.cell + heightmap.size / 2);
         const centerZ = Math.floor(point.z / heightmap.cell + heightmap.size / 2);
-        for (let z = centerZ - 2; z <= centerZ + 2; z += 1) {
-          for (let x = centerX - 2; x <= centerX + 2; x += 1) {
+        for (let z = centerZ - 3; z <= centerZ + 3; z += 1) {
+          for (let x = centerX - 3; x <= centerX + 3; x += 1) {
             if (x < 0 || z < 0 || x >= heightmap.size || z >= heightmap.size) continue;
             const coordinates = heightmap.coordinates(x, z);
             const distance = Math.hypot(coordinates.x - point.x, coordinates.z - point.z);
@@ -55710,7 +55756,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         if (heightmap.heights[index] <= BASE_HEIGHT + 0.05) continue;
         if (nearestDistance <= nearestChannel.channelHalfWidth) {
           const channelPosition = nearestDistance / nearestChannel.channelHalfWidth;
-          const bed = nearestLevel - 0.65 + channelPosition * channelPosition * 0.1;
+          const bed = Math.max(BASE_HEIGHT + 0.08, nearestLevel - 0.65 + channelPosition * channelPosition * 0.1);
           heightmap.heights[index] = Math.min(heightmap.heights[index], bed);
           heightmap.channel[index] = 1;
           heightmap.channelId[index] = nearestChannel.id;
@@ -55744,8 +55790,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         const point = spawnLocation(team, spawnIndex);
         const centerX = Math.floor(point.x / heightmap.cell + heightmap.size / 2);
         const centerZ = Math.floor(point.z / heightmap.cell + heightmap.size / 2);
-        for (let z = centerZ - 3; z <= centerZ + 3; z += 1) {
-          for (let x = centerX - 3; x <= centerX + 3; x += 1) {
+        for (let z = centerZ - 5; z <= centerZ + 5; z += 1) {
+          for (let x = centerX - 5; x <= centerX + 5; x += 1) {
             if (x < 0 || z < 0 || x >= heightmap.size || z >= heightmap.size) continue;
             const coordinates = heightmap.coordinates(x, z);
             if (Math.hypot(coordinates.x - point.x, coordinates.z - point.z) > 2.2) continue;
@@ -55941,10 +55987,6 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const cornerMoving = new Float32Array(cornerCount);
     const cornerDirectionX = new Float32Array(cornerCount);
     const cornerDirectionZ = new Float32Array(cornerCount);
-    const wet = new Uint8Array(heightmap.water.length);
-    const cellMoving = new Uint8Array(heightmap.water.length);
-    const cellDirectionX = new Float32Array(heightmap.water.length);
-    const cellDirectionZ = new Float32Array(heightmap.water.length);
     let wetCells = 0;
     let movingCells = 0;
 
@@ -55979,10 +56021,6 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         const directionZ = heightmap.channel[index] > 0
           ? heightmap.channelTangentZ[index]
           : heightmap.flowZ[index] / directionLength;
-        wet[index] = 1;
-        cellMoving[index] = isMoving ? 1 : 0;
-        cellDirectionX[index] = directionX;
-        cellDirectionZ[index] = directionZ;
         wetCells += 1;
         if (isMoving) movingCells += 1;
         for (const [cornerX, cornerZ] of [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]]) {
@@ -56052,94 +56090,73 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const flowDirections = [];
     const indices = [];
     const topColor = new THREE.Color(0xd7f0f2);
-    const sideColor = new THREE.Color(0x8fb7bd);
-    const cornerVertices = new Int32Array(cornerCount);
-    cornerVertices.fill(-1);
-    let offset = 0;
-
-    function addVertex(x, y, z, color, isMoving, directionX, directionZ) {
-      positions.push(x, y, z);
-      waterColors.push(color.r, color.g, color.b);
-      movingValues.push(isMoving ? 1 : 0);
-      flowDirections.push(directionX, directionZ);
-      offset += 1;
-      return offset - 1;
+    const cornerSurfaceWeight = new Float32Array(cornerCount);
+    for (let index = 0; index < cornerCount; index += 1) {
+      cornerSurfaceWeight[index] = cornerSurface[index] * cornerWeight[index];
     }
 
-    function addCornerVertex(cornerX, cornerZ) {
-      const cornerIndex = cornerZ * (heightmap.size + 1) + cornerX;
-      if (cornerVertices[cornerIndex] >= 0) return cornerVertices[cornerIndex];
-      const worldX = (cornerX - heightmap.size / 2) * heightmap.cell;
-      const worldZ = (cornerZ - heightmap.size / 2) * heightmap.cell;
-      cornerVertices[cornerIndex] = addVertex(
-        worldX,
-        cornerSurface[cornerIndex],
-        worldZ,
-        topColor,
-        cornerMoving[cornerIndex],
-        cornerDirectionX[cornerIndex],
-        cornerDirectionZ[cornerIndex],
-      );
-      return cornerVertices[cornerIndex];
-    }
+    const sampleCorner = (values, x, z) => {
+      const gridX = x / heightmap.cell + heightmap.size / 2;
+      const gridZ = z / heightmap.cell + heightmap.size / 2;
+      if (gridX < 0 || gridZ < 0 || gridX > heightmap.size || gridZ > heightmap.size) return 0;
+      const x0 = Math.floor(gridX);
+      const z0 = Math.floor(gridZ);
+      const x1 = Math.min(heightmap.size, x0 + 1);
+      const z1 = Math.min(heightmap.size, z0 + 1);
+      const tx = gridX - x0;
+      const tz = gridZ - z0;
+      const stride = heightmap.size + 1;
+      const h00 = values[z0 * stride + x0];
+      const h10 = values[z0 * stride + x1];
+      const h01 = values[z1 * stride + x0];
+      const h11 = values[z1 * stride + x1];
+      const back = h00 + (h10 - h00) * tx;
+      const front = h01 + (h11 - h01) * tx;
+      return back + (front - back) * tz;
+    };
 
-    function addSideQuad(points, isMoving, directionX, directionZ) {
-      const start = offset;
-      for (const [x, y, z] of points) addVertex(x, y, z, sideColor, isMoving, directionX, directionZ);
-      indices.push(start, start + 2, start + 1, start, start + 3, start + 2);
-    }
-
-    for (let z = 0; z < heightmap.size; z += 1) {
-      for (let x = 0; x < heightmap.size; x += 1) {
-        const index = heightmap.index(x, z);
-        if (!wet[index]) continue;
-        const topVertices = [
-          addCornerVertex(x, z),
-          addCornerVertex(x + 1, z),
-          addCornerVertex(x + 1, z + 1),
-          addCornerVertex(x, z + 1),
-        ];
-        indices.push(topVertices[0], topVertices[3], topVertices[2], topVertices[0], topVertices[2], topVertices[1]);
-        const isMoving = cellMoving[index] > 0;
-        const directionX = cellDirectionX[index];
-        const directionZ = cellDirectionZ[index];
-        const corners = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]];
-        const edges = [
-          { dx: 1, dz: 0, corners: [1, 2] },
-          { dx: -1, dz: 0, corners: [0, 3] },
-          { dx: 0, dz: 1, corners: [2, 3] },
-          { dx: 0, dz: -1, corners: [0, 1] },
-        ];
-        for (const edge of edges) {
-          const nextX = x + edge.dx;
-          const nextZ = z + edge.dz;
-          const outside = nextX < 0 || nextZ < 0 || nextX >= heightmap.size || nextZ >= heightmap.size;
-          const neighborIndex = outside ? -1 : heightmap.index(nextX, nextZ);
-          if (outside || heightmap.heights[neighborIndex] <= BASE_HEIGHT + 0.05) continue;
-          const neighborGround = heightmap.heights[neighborIndex];
-          if (wet[neighborIndex] || heightmap.channel[neighborIndex] > 0 || heightmap.channel[index] > 0) continue;
-          const first = corners[edge.corners[0]];
-          const second = corners[edge.corners[1]];
-          const firstCorner = first[1] * (heightmap.size + 1) + first[0];
-          const secondCorner = second[1] * (heightmap.size + 1) + second[0];
-          const firstY = cornerSurface[firstCorner];
-          const secondY = cornerSurface[secondCorner];
-          if (neighborGround >= Math.min(firstY, secondY) - 0.01) continue;
-          const firstGround = outside ? BASE_HEIGHT : terrain.cornerHeights[firstCorner];
-          const secondGround = outside ? BASE_HEIGHT : terrain.cornerHeights[secondCorner];
-          const firstBottom = Math.min(firstY, Math.max(BASE_HEIGHT, firstGround + 0.01));
-          const secondBottom = Math.min(secondY, Math.max(BASE_HEIGHT, secondGround + 0.01));
-          const firstX = (first[0] - heightmap.size / 2) * heightmap.cell;
-          const firstZ = (first[1] - heightmap.size / 2) * heightmap.cell;
-          const secondX = (second[0] - heightmap.size / 2) * heightmap.cell;
-          const secondZ = (second[1] - heightmap.size / 2) * heightmap.cell;
-          addSideQuad([
-            [firstX, firstY, firstZ],
-            [secondX, secondY, secondZ],
-            [secondX, secondBottom, secondZ],
-            [firstX, firstBottom, firstZ],
-          ], isMoving, directionX, directionZ);
+    const subdivisions = 2;
+    const visualSize = heightmap.size * subdivisions;
+    const visualCell = heightmap.cell / subdivisions;
+    const visualStride = visualSize + 1;
+    const visualWet = new Uint8Array(visualStride * visualStride);
+    for (let z = 0; z <= visualSize; z += 1) {
+      for (let x = 0; x <= visualSize; x += 1) {
+        const worldX = (x - visualSize / 2) * visualCell;
+        const worldZ = (z - visualSize / 2) * visualCell;
+        const cornerIndex = z * visualStride + x;
+        const ground = terrain.getSurfaceHeight(worldX, worldZ);
+        const weight = sampleCorner(cornerWeight, worldX, worldZ);
+        const surfaceWeight = sampleCorner(cornerSurfaceWeight, worldX, worldZ);
+        const surface = weight > 0.0001 ? surfaceWeight / weight : ground;
+        const isWet = weight > 0.08 && surface > ground + 0.035;
+        visualWet[cornerIndex] = isWet ? 1 : 0;
+        positions.push(worldX, isWet ? surface : ground - 0.12, worldZ);
+        waterColors.push(topColor.r, topColor.g, topColor.b);
+        const isMoving = isWet && sampleCorner(cornerMoving, worldX, worldZ) > 0.5 ? 1 : 0;
+        let directionX = sampleCorner(cornerDirectionX, worldX, worldZ);
+        let directionZ = sampleCorner(cornerDirectionZ, worldX, worldZ);
+        const directionLength = Math.hypot(directionX, directionZ);
+        if (directionLength > 0.001) {
+          directionX /= directionLength;
+          directionZ /= directionLength;
+        } else {
+          directionX = 0;
+          directionZ = 0;
         }
+        movingValues.push(isMoving);
+        flowDirections.push(directionX, directionZ);
+      }
+    }
+
+    for (let z = 0; z < visualSize; z += 1) {
+      for (let x = 0; x < visualSize; x += 1) {
+        const c00 = z * visualStride + x;
+        const c10 = c00 + 1;
+        const c11 = c00 + visualStride + 1;
+        const c01 = c00 + visualStride;
+        if (!visualWet[c00] && !visualWet[c10] && !visualWet[c11] && !visualWet[c01]) continue;
+        indices.push(c00, c01, c11, c00, c11, c10);
       }
     }
     waterVolume.geometry.dispose();
@@ -56217,6 +56234,8 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const trackMaterial = new THREE.MeshStandardMaterial({ color: 0x1d2929, roughness: 0.9, metalness: 0.25 });
     const wheelMaterial = new THREE.MeshStandardMaterial({ color: 0x52605a, roughness: 0.72, metalness: 0.28 });
     const accentMaterial = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.65, metalness: 0.08 });
+    const hubMaterial = new THREE.MeshStandardMaterial({ color: 0x87918a, roughness: 0.6, metalness: 0.25 });
+    const lightMaterial = new THREE.MeshStandardMaterial({ color: 0xffe2a0, emissive: 0xffc857, emissiveIntensity: 0.45, roughness: 0.35 });
     const wheels = [];
     function box(width, height, depth, material, x, y, z, parent = group) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
@@ -56235,7 +56254,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         wheel.castShadow = true;
         group.add(wheel);
         wheels.push(wheel);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.13, 10), hubMaterial);
+        hub.rotation.x = Math.PI / 2;
+        hub.position.copy(wheel.position);
+        hub.castShadow = true;
+        group.add(hub);
       }
+      box(1.72, 0.16, 0.08, bodyMaterial, 0, 0.62, side * 0.91);
+      box(0.42, 0.1, 0.1, accentMaterial, 0.72, 0.62, side * 0.94);
       for (let index = 0; index < 8; index += 1) {
         box(0.22, 0.08, 0.36, wheelMaterial, -0.91 + index * 0.26, 0.54, side * 0.68);
       }
@@ -56243,17 +56269,37 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     box(1.85, 0.58, 1.12, bodyMaterial, 0, 0.82, 0);
     const frontPlate = box(0.48, 0.5, 1.04, bodyMaterial, 0.94, 0.76, 0);
     frontPlate.rotation.z = -0.28;
+    box(0.18, 0.42, 0.94, darkMaterial, -0.98, 0.82, 0);
+    for (const side of [-1, 1]) {
+      box(0.12, 0.16, 0.16, darkMaterial, 1.12, 0.88, side * 0.36);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), lightMaterial);
+      lamp.position.set(1.2, 0.88, side * 0.36);
+      group.add(lamp);
+    }
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.42, 8), darkMaterial);
+    exhaust.rotation.z = Math.PI / 2;
+    exhaust.position.set(-1.02, 0.72, 0.32);
+    group.add(exhaust);
+    const exhaustRim = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 8), accentMaterial);
+    exhaustRim.rotation.z = Math.PI / 2;
+    exhaustRim.position.set(-1.23, 0.72, 0.32);
+    group.add(exhaustRim);
     box(1.15, 0.12, 0.82, accentMaterial, -0.12, 1.16, 0);
     const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.62, 0.42, 10), bodyMaterial);
     turret.position.set(0, 1.32, 0);
     turret.castShadow = true;
     group.add(turret);
+    box(0.42, 0.07, 0.05, accentMaterial, -0.08, 1.38, 0.51);
+    box(0.42, 0.07, 0.05, accentMaterial, -0.08, 1.38, -0.51);
     const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 10), darkMaterial);
     hatch.position.set(-0.18, 1.58, 0);
     group.add(hatch);
     const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.85, 6), darkMaterial);
     antenna.position.set(-0.34, 1.95, -0.25);
     group.add(antenna);
+    const antennaTip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), accentMaterial);
+    antennaTip.position.set(-0.34, 2.38, -0.25);
+    group.add(antennaTip);
     const pivot = new THREE.Group();
     pivot.position.set(0, 1.48, 0);
     group.add(pivot);
@@ -56423,71 +56469,247 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     return entityPart(group, new THREE.BoxGeometry(width, height, depth), material, x, y, z, rotation);
   }
 
+  const houseWindowGeometry = {
+    frame: new THREE.BoxGeometry(0.43, 0.43, 0.07),
+    glass: new THREE.BoxGeometry(0.31, 0.31, 0.08),
+    vertical: new THREE.BoxGeometry(0.035, 0.32, 0.09),
+    horizontal: new THREE.BoxGeometry(0.32, 0.035, 0.09),
+  };
+  const houseWindowMaterial = {
+    frame: entityMaterial(0xf0e6c8, { flatShading: true }),
+    glass: entityMaterial(0x7fa5a0, { roughness: 0.45, metalness: 0.08 }),
+  };
+
+  function buildHouseWindow(parent, x, y, z, rotation = [0, 0, 0]) {
+    const windowGroup = new THREE.Group();
+    windowGroup.position.set(x, y, z);
+    windowGroup.rotation.set(...rotation);
+    parent.add(windowGroup);
+    entityPart(windowGroup, houseWindowGeometry.frame, houseWindowMaterial.frame, 0, 0, 0);
+    entityPart(windowGroup, houseWindowGeometry.glass, houseWindowMaterial.glass, 0, 0, 0.05);
+    entityPart(windowGroup, houseWindowGeometry.vertical, houseWindowMaterial.frame, 0, 0, 0.09);
+    entityPart(windowGroup, houseWindowGeometry.horizontal, houseWindowMaterial.frame, 0, 0, 0.09);
+    return windowGroup;
+  }
+
   function buildTree() {
     const group = new THREE.Group();
-    entityBox(group, 0.3, 1.9, 0.3, entityMaterial(0x6b4c35), 0, 0.95, 0);
-    const leaves = entityMaterial(0x4f7d4f);
-    entityBox(group, 1.35, 1.0, 1.2, leaves, 0, 2.15, 0);
-    entityBox(group, 0.95, 0.85, 0.95, leaves, -0.58, 2.35, 0.12);
-    entityBox(group, 0.9, 0.8, 0.9, leaves, 0.55, 2.45, -0.1);
-    entityBox(group, 0.75, 0.65, 0.75, entityMaterial(0x6b9458), 0.1, 2.85, 0.1);
+    const bark = entityMaterial(0x6b4c35, { flatShading: true });
+    const barkLight = entityMaterial(0x86613f, { flatShading: true });
+    entityPart(group, new THREE.CylinderGeometry(0.16, 0.28, 1.9, 7), bark, 0, 0.95, 0);
+    entityBox(group, 0.12, 0.12, 0.55, bark, -0.2, 0.12, 0, [0, 0.65, 0]);
+    entityBox(group, 0.12, 0.12, 0.55, bark, 0.2, 0.12, 0, [0, -0.65, 0]);
+    entityBox(group, 0.12, 0.12, 0.55, barkLight, 0, 0.12, 0.2, [0.65, 0, 0]);
+    entityPart(group, new THREE.CylinderGeometry(0.07, 0.11, 0.85, 6), barkLight, -0.25, 1.45, 0, [0, 0, 0.65]);
+    entityPart(group, new THREE.CylinderGeometry(0.07, 0.11, 0.85, 6), barkLight, 0.25, 1.62, 0, [0, 0, -0.65]);
+    const crown = new THREE.Group();
+    crown.position.y = 1.55;
+    group.add(crown);
+    const leafMaterials = [
+      entityMaterial(0x4f7d4f, { flatShading: true }),
+      entityMaterial(0x6b9458, { flatShading: true }),
+      entityMaterial(0x3f6d45, { flatShading: true }),
+    ];
+    const clusters = [
+      [0, 0.45, 0, 1.0, 0],
+      [-0.55, 0.5, 0.08, 0.8, 1],
+      [0.55, 0.62, -0.08, 0.85, 2],
+      [0, 0.9, 0.04, 0.72, 1],
+      [-0.28, 0.82, -0.32, 0.62, 2],
+      [0.32, 0.82, 0.32, 0.66, 0],
+    ];
+    clusters.forEach(([x, y, z, scale, materialIndex], index) => {
+      const leaves = entityPart(crown, new THREE.IcosahedronGeometry(0.72, 0), leafMaterials[materialIndex], x, y, z);
+      leaves.scale.set(scale * 1.1, scale * 0.85, scale);
+      leaves.rotation.set(index * 0.3, index * 0.7, index * 0.2);
+    });
+    group.userData.tree = { crown };
     return group;
   }
 
   function buildFarm() {
     const group = new THREE.Group();
-    entityBox(group, 2.8, 0.12, 2.0, entityMaterial(0x806247), 0, 0.06, 0);
-    const crop = entityMaterial(0x8da854);
+    const soil = entityMaterial(0x806247, { flatShading: true });
+    const furrow = entityMaterial(0x604837, { flatShading: true });
+    const crop = entityMaterial(0x8da854, { flatShading: true });
+    const cropLight = entityMaterial(0xa8bd62, { flatShading: true });
+    entityBox(group, 2.8, 0.12, 2.0, soil, 0, 0.06, 0);
     for (let index = 0; index < 5; index += 1) {
-      entityBox(group, 0.18, 0.28, 1.65, crop, -1.0 + index * 0.5, 0.22, 0);
+      const rowX = -1.0 + index * 0.5;
+      entityBox(group, 0.12, 0.04, 1.65, furrow, rowX, 0.14, 0);
+      entityBox(group, 0.18, 0.24, 1.65, index % 2 ? cropLight : crop, rowX, 0.25, 0);
+      for (let plant = 0; plant < 4; plant += 1) {
+        const leaves = entityPart(group, new THREE.ConeGeometry(0.11, 0.22, 5), plant % 2 ? cropLight : crop, rowX, 0.43, -0.62 + plant * 0.42);
+        leaves.rotation.y = plant * 0.7 + index * 0.3;
+      }
     }
-    const fence = entityMaterial(0xb49a6a);
+    const fence = entityMaterial(0xb49a6a, { flatShading: true });
     for (const x of [-1.45, 1.45]) {
       for (const z of [-1.05, 1.05]) entityBox(group, 0.1, 0.65, 0.1, fence, x, 0.32, z);
+      entityBox(group, 0.08, 0.08, 2.1, fence, x, 0.42, 0);
     }
     entityBox(group, 2.95, 0.08, 0.08, fence, 0, 0.42, -1.05);
     entityBox(group, 2.95, 0.08, 0.08, fence, 0, 0.42, 1.05);
+    const trough = entityMaterial(0x65777a, { flatShading: true });
+    const troughWater = entityMaterial(0x6fa5ad, { roughness: 0.35, metalness: 0.05 });
+    entityBox(group, 0.45, 0.18, 0.28, trough, 1.12, 0.2, 0.72);
+    entityBox(group, 0.32, 0.05, 0.18, troughWater, 1.12, 0.3, 0.72);
     return group;
   }
 
   function buildHouse() {
     const group = new THREE.Group();
-    entityBox(group, 1.8, 1.25, 1.5, entityMaterial(0xd4c39b), 0, 0.63, 0);
-    entityPart(group, new THREE.ConeGeometry(1.35, 0.75, 4), entityMaterial(0x9b5545), 0, 1.55, 0, [0, Math.PI / 4, 0]);
-    entityBox(group, 0.42, 0.72, 0.06, entityMaterial(0x5b4638), 0, 0.38, 0.78);
-    entityBox(group, 0.35, 0.35, 0.06, entityMaterial(0x7fa5a0), -0.52, 0.82, 0.78);
-    entityBox(group, 0.35, 0.35, 0.06, entityMaterial(0x7fa5a0), 0.52, 0.82, 0.78);
-    entityBox(group, 0.25, 0.65, 0.25, entityMaterial(0x76584a), 0.55, 1.65, -0.25);
+    const wall = entityMaterial(0xd4c39b, { flatShading: true });
+    const foundation = entityMaterial(0x806247, { flatShading: true });
+    const roof = entityMaterial(0x9b5545, { flatShading: true });
+    const roofEdge = entityMaterial(0x76453d, { flatShading: true });
+    const door = entityMaterial(0x5b4638, { flatShading: true });
+    const windowPlants = entityMaterial(0x6b9458, { flatShading: true });
+    entityBox(group, 1.95, 0.12, 1.65, foundation, 0, 0.06, 0);
+    entityBox(group, 1.8, 1.25, 1.5, wall, 0, 0.68, 0);
+    const gableGeometry = new THREE.BufferGeometry();
+    gableGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      -0.9, 1.3, 0.751, 0.9, 1.3, 0.751, 0, 1.95, 0.751,
+      -0.9, 1.3, -0.751, 0, 1.95, -0.751, 0.9, 1.3, -0.751,
+    ], 3));
+    gableGeometry.computeVertexNormals();
+    entityPart(group, gableGeometry, wall, 0, 0, 0);
+    entityBox(group, 1.22, 0.12, 1.78, roof, -0.47, 1.62, 0, [0, 0, 0.63]);
+    entityBox(group, 1.22, 0.12, 1.78, roof, 0.47, 1.62, 0, [0, 0, -0.63]);
+    entityPart(group, new THREE.CylinderGeometry(0.07, 0.07, 1.82, 8), roofEdge, 0, 1.96, 0, [Math.PI / 2, 0, 0]);
+    entityBox(group, 0.5, 0.82, 0.08, houseWindowMaterial.frame, 0, 0.43, 0.79);
+    entityBox(group, 0.38, 0.7, 0.09, door, 0, 0.37, 0.84);
+    entityPart(group, new THREE.SphereGeometry(0.035, 7, 5), houseWindowMaterial.frame, 0.12, 0.39, 0.9);
+    for (const x of [-0.52, 0.52]) {
+      buildHouseWindow(group, x, 0.88, 0.79);
+      entityBox(group, 0.38, 0.1, 0.16, foundation, x, 0.62, 0.9);
+      entityPart(group, new THREE.SphereGeometry(0.07, 6, 4), windowPlants, x - 0.1, 0.71, 0.94);
+      entityPart(group, new THREE.SphereGeometry(0.07, 6, 4), windowPlants, x + 0.1, 0.71, 0.94);
+    }
+    for (const side of [-1, 1]) {
+      buildHouseWindow(group, side * 0.91, 0.88, 0, [0, side * Math.PI / 2, 0]);
+    }
+    for (const z of [-0.91, 0.91]) {
+      entityBox(group, 1.22, 0.06, 0.08, roofEdge, -0.47, 1.62, z, [0, 0, 0.63]);
+      entityBox(group, 1.22, 0.06, 0.08, roofEdge, 0.47, 1.62, z, [0, 0, -0.63]);
+    }
+    entityBox(group, 0.72, 0.08, 0.42, roof, 0, 1.18, 1.0, [0.12, 0, 0]);
+    for (const x of [-0.3, 0.3]) entityBox(group, 0.08, 0.9, 0.08, foundation, x, 0.55, 1.12);
+    entityBox(group, 0.28, 0.72, 0.28, roofEdge, 0.55, 1.65, -0.25);
+    entityBox(group, 0.36, 0.1, 0.36, foundation, 0.55, 2.03, -0.25);
+    entityBox(group, 0.58, 0.12, 0.28, foundation, 0, 0.12, 0.94);
     return group;
   }
 
   function buildCow() {
     const group = new THREE.Group();
-    const hide = entityMaterial(0xe4d7b8);
-    const dark = entityMaterial(0x4a4038);
-    entityBox(group, 1.0, 0.55, 0.52, hide, 0, 0.72, 0);
-    entityBox(group, 0.42, 0.42, 0.42, hide, 0.65, 0.82, 0);
-    entityBox(group, 0.28, 0.18, 0.3, dark, 0.88, 0.72, 0);
-    for (const x of [-0.32, 0.32]) {
-      for (const z of [-0.18, 0.18]) entityBox(group, 0.12, 0.48, 0.12, dark, x, 0.25, z);
+    const hide = entityMaterial(0xe4d7b8, { flatShading: true });
+    const hideLight = entityMaterial(0xf0e6c8, { flatShading: true });
+    const dark = entityMaterial(0x4a4038, { flatShading: true });
+    const hoof = entityMaterial(0x302c29, { flatShading: true });
+    const horn = entityMaterial(0xd8c49a, { flatShading: true });
+    const eye = entityMaterial(0xf4f1df, { roughness: 0.5 });
+    const pupil = entityMaterial(0x171717, { roughness: 0.6 });
+    const body = entityPart(group, new THREE.SphereGeometry(0.5, 10, 7), hide, 0, 0.72, 0);
+    body.scale.set(1.25, 0.85, 0.9);
+    const patches = [
+      [-0.28, 0.82, -0.43, 1.0, 0.7, 0.18],
+      [0.18, 0.64, 0.43, 0.85, 0.65, 0.18],
+      [0.34, 0.98, 0.12, 0.65, 0.16, 0.8],
+      [-0.42, 0.98, 0.18, 0.55, 0.15, 0.65],
+    ];
+    patches.forEach(([x, y, z, sx, sy, sz], index) => {
+      const patch = entityPart(group, new THREE.IcosahedronGeometry(0.2, 0), index % 2 ? dark : hideLight, x, y, z);
+      patch.scale.set(sx, sy, sz);
+      patch.rotation.set(index * 0.3, index * 0.5, index * 0.2);
+    });
+    const head = new THREE.Group();
+    head.position.set(0.55, 0.82, 0);
+    group.add(head);
+    const face = entityPart(head, new THREE.SphereGeometry(0.26, 9, 6), hide, 0.12, 0, 0);
+    face.scale.set(0.9, 1, 0.82);
+    const muzzle = entityPart(head, new THREE.SphereGeometry(0.17, 8, 5), dark, 0.32, -0.1, 0);
+    muzzle.scale.set(1, 0.65, 0.8);
+    for (const side of [-1, 1]) {
+      const ear = entityPart(head, new THREE.SphereGeometry(0.12, 7, 4), dark, 0.02, 0.18, side * 0.22);
+      ear.scale.set(0.8, 0.55, 1.1);
+      entityPart(head, new THREE.ConeGeometry(0.055, 0.22, 6), horn, 0.02, 0.32, side * 0.14, [side * 0.35, 0, 0]);
+      entityPart(head, new THREE.SphereGeometry(0.04, 6, 4), eye, 0.28, 0.08, side * 0.13);
+      entityPart(head, new THREE.SphereGeometry(0.02, 6, 4), pupil, 0.31, 0.08, side * 0.14);
+      entityPart(head, new THREE.SphereGeometry(0.018, 6, 4), hoof, 0.43, -0.08, side * 0.055);
     }
-    entityBox(group, 0.32, 0.22, 0.54, dark, -0.2, 0.78, 0);
-    entityBox(group, 0.18, 0.12, 0.18, dark, 0.58, 1.08, -0.14);
-    entityBox(group, 0.18, 0.12, 0.18, dark, 0.58, 1.08, 0.14);
+    const legs = [];
+    for (const x of [-0.32, 0.32]) {
+      for (const z of [-0.22, 0.22]) {
+        const leg = new THREE.Group();
+        leg.position.set(x, 0.48, z);
+        group.add(leg);
+        entityPart(leg, new THREE.CylinderGeometry(0.055, 0.07, 0.38, 6), hide, 0, -0.19, 0);
+        entityPart(leg, new THREE.BoxGeometry(0.14, 0.1, 0.15), hoof, 0.025, -0.4, 0);
+        legs.push(leg);
+      }
+    }
+    const tail = new THREE.Group();
+    tail.position.set(-0.58, 0.82, 0);
+    group.add(tail);
+    entityPart(tail, new THREE.CylinderGeometry(0.025, 0.04, 0.48, 6), dark, -0.1, -0.2, 0, [0, 0, -0.35]);
+    const tuft = entityPart(tail, new THREE.SphereGeometry(0.09, 7, 5), dark, -0.2, -0.46, 0);
+    tuft.scale.set(0.8, 1.2, 0.8);
+    group.userData.cow = { head, legs, tail, body };
     return group;
   }
 
   function buildSheep() {
     const group = new THREE.Group();
-    const wool = entityMaterial(0xeee9d8);
-    const dark = entityMaterial(0x5b5148);
-    entityBox(group, 0.78, 0.5, 0.5, wool, 0, 0.7, 0);
-    entityBox(group, 0.38, 0.38, 0.38, dark, 0.52, 0.76, 0);
-    for (const x of [-0.25, 0.25]) {
-      for (const z of [-0.16, 0.16]) entityBox(group, 0.1, 0.42, 0.1, dark, x, 0.22, z);
+    const wool = entityMaterial(0xf0eee2, { flatShading: true });
+    const woolLight = entityMaterial(0xf8f4e8, { flatShading: true });
+    const face = entityMaterial(0x4b4540, { flatShading: true });
+    const hoof = entityMaterial(0x302c29);
+    const eye = entityMaterial(0xf4f1df, { roughness: 0.5 });
+    const pupil = entityMaterial(0x171717, { roughness: 0.6 });
+    const body = entityPart(group, new THREE.SphereGeometry(0.48, 10, 7), wool, 0, 0.72, 0);
+    body.scale.set(1.25, 0.85, 0.9);
+    const clumps = [
+      [-0.28, 1.0, -0.2, 0.9],
+      [0, 1.05, 0, 1.0],
+      [0.28, 0.98, 0.2, 0.85],
+      [-0.3, 0.85, 0.25, 0.8],
+      [0.3, 0.82, -0.25, 0.75],
+      [-0.42, 0.72, 0, 0.7],
+    ];
+    clumps.forEach(([x, y, z, scale], index) => {
+      const clump = entityPart(group, new THREE.IcosahedronGeometry(0.18, 0), index % 2 ? woolLight : wool, x, y, z);
+      clump.scale.set(scale, scale * 0.8, scale);
+      clump.rotation.set(index * 0.37, index * 0.61, index * 0.29);
+    });
+    const head = new THREE.Group();
+    head.position.set(0.48, 0.82, 0);
+    group.add(head);
+    const faceMesh = entityPart(head, new THREE.SphereGeometry(0.25, 9, 6), face, 0.12, 0, 0);
+    faceMesh.scale.set(0.9, 1, 0.82);
+    const muzzle = entityPart(head, new THREE.SphereGeometry(0.16, 8, 5), face, 0.32, -0.1, 0);
+    muzzle.scale.set(1, 0.65, 0.8);
+    entityPart(head, new THREE.SphereGeometry(0.065, 7, 5), hoof, 0.43, -0.08, 0);
+    for (const side of [-1, 1]) {
+      entityPart(head, new THREE.SphereGeometry(0.12, 7, 4), face, 0.06, 0.18, side * 0.19, [side * 0.25, 0, 0]);
+      entityPart(head, new THREE.SphereGeometry(0.04, 6, 4), eye, 0.25, 0.08, side * 0.13);
+      entityPart(head, new THREE.SphereGeometry(0.02, 6, 4), pupil, 0.28, 0.08, side * 0.14);
     }
-    entityBox(group, 0.28, 0.25, 0.56, wool, -0.2, 0.82, 0);
-    entityBox(group, 0.25, 0.25, 0.58, wool, 0.18, 0.88, 0);
+    entityPart(head, new THREE.SphereGeometry(0.13, 7, 5), woolLight, -0.02, 0.22, 0);
+    const legs = [];
+    for (const x of [-0.27, 0.27]) {
+      for (const z of [-0.18, 0.18]) {
+        const leg = new THREE.Group();
+        leg.position.set(x, 0.48, z);
+        group.add(leg);
+        entityPart(leg, new THREE.CylinderGeometry(0.05, 0.065, 0.38, 6), face, 0, -0.19, 0);
+        entityPart(leg, new THREE.BoxGeometry(0.12, 0.1, 0.13), hoof, 0.025, -0.4, 0);
+        legs.push(leg);
+      }
+    }
+    const tail = entityPart(group, new THREE.SphereGeometry(0.14, 7, 5), woolLight, -0.52, 0.78, 0);
+    tail.scale.set(0.8, 1, 0.8);
+    group.userData.sheep = { head, legs, tail, body };
     return group;
   }
 
@@ -56496,6 +56718,21 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     const rockMaterial = entityMaterial(0x7b8178);
     entityPart(group, new THREE.DodecahedronGeometry(0.65, 0), rockMaterial, 0, 0.45, 0, [0.2, 0.4, 0.1]);
     entityPart(group, new THREE.DodecahedronGeometry(0.38, 0), rockMaterial, 0.48, 0.25, 0.18, [0.1, 0.8, 0.2]);
+    return group;
+  }
+
+  function buildShell() {
+    const group = new THREE.Group();
+    const shell = entityMaterial(0xf0c9a8, { flatShading: true });
+    const ridge = entityMaterial(0xd99b82, { flatShading: true });
+    const opening = entityMaterial(0x8f655c, { flatShading: true });
+    const body = entityPart(group, new THREE.SphereGeometry(0.24, 10, 6), shell, 0, 0.08, 0);
+    body.scale.set(1, 0.38, 0.82);
+    for (let index = 0; index < 5; index += 1) {
+      entityBox(group, 0.025, 0.035, 0.34, ridge, (index - 2) * 0.065, 0.15, -0.02, [0, (index - 2) * 0.22, 0]);
+    }
+    const mouth = entityPart(group, new THREE.SphereGeometry(0.1, 8, 5), opening, 0, 0.07, 0.18);
+    mouth.scale.set(1, 0.35, 0.45);
     return group;
   }
 
@@ -56535,12 +56772,14 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     entity.smoke = smoke;
   }
 
-  function addEntity(type, x, z) {
-    const builders = { tree: buildTree, farm: buildFarm, house: buildHouse, cow: buildCow, sheep: buildSheep, rock: buildRock, bush: buildBush };
+  function addEntity(type, x, z, options = {}) {
+    const builders = { tree: buildTree, farm: buildFarm, house: buildHouse, cow: buildCow, sheep: buildSheep, rock: buildRock, shell: buildShell, bush: buildBush };
     const group = builders[type]();
+    const scale = options.scale || 1;
     const height = terrain.getSurfaceHeight(x, z);
     group.position.set(x, height, z);
-    if (type === 'cow' || type === 'sheep') group.rotation.y = random() * Math.PI * 2;
+    group.scale.setScalar(scale);
+    if (type === 'cow' || type === 'sheep' || options.rotation !== undefined) group.rotation.y = options.rotation ?? random() * Math.PI * 2;
     scene.add(group);
     const settings = {
       tree: { health: 45, radius: 1.0, centerHeight: 1.5, flammable: true, animal: false },
@@ -56549,6 +56788,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       cow: { health: 30, radius: 0.65, centerHeight: 0.65, flammable: false, animal: true },
       sheep: { health: 25, radius: 0.55, centerHeight: 0.55, flammable: true, animal: true },
       rock: { health: 55, radius: 0.8, centerHeight: 0.5, flammable: false, animal: false },
+      shell: { health: 1, radius: 0.28, centerHeight: 0.12, flammable: false, animal: false },
       bush: { health: 20, radius: 0.7, centerHeight: 0.45, flammable: true, animal: false },
     }[type];
     const entity = {
@@ -56558,10 +56798,12 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       z,
       health: settings.health,
       maxHealth: settings.health,
-      radius: settings.radius,
-      centerHeight: settings.centerHeight,
+      radius: settings.radius * scale,
+      centerHeight: settings.centerHeight * scale,
       flammable: settings.flammable,
       animal: settings.animal,
+      inWater: Boolean(options.inWater),
+      decorative: Boolean(options.decorative),
       state: 'idle',
       burning: false,
       burnTimer: 0,
@@ -56656,6 +56898,73 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         break;
       }
     }
+
+    function placeRiverRock(channel, sampleIndex, offset) {
+      if (!channel || !channel.samples[sampleIndex]) return false;
+      const point = channel.samples[sampleIndex];
+      const tangent = channel.curve.getTangent(sampleIndex / riverSegments).setY(0).normalize();
+      const x = point.x - tangent.z * offset;
+      const z = point.z + tangent.x * offset;
+      if (terrain.getSurfaceHeight(x, z) <= BASE_HEIGHT + 0.05) return false;
+      if (tankSpawnPoints.some((spawn) => Math.hypot(x - spawn.x, z - spawn.z) < 2.5)) return false;
+      if (placed.some(([placedX, placedZ]) => Math.hypot(x - placedX, z - placedZ) < 0.9)) return false;
+      addEntity('rock', x, z, {
+        inWater: true,
+        scale: 0.72 + random() * 0.18,
+        rotation: random() * Math.PI * 2,
+      });
+      placed.push([x, z]);
+      return true;
+    }
+
+    const riverRockPlacements = [
+      [0, 20, -0.3],
+      [0, 44, 0.3],
+      [0, 68, -0.25],
+      [1, 38, 0.2],
+    ];
+    for (const [channelIndex, sampleIndex, offset] of riverRockPlacements) {
+      placeRiverRock(waterChannels[channelIndex], sampleIndex, offset);
+    }
+    if (!entities.some((entity) => entity.type === 'rock' && entity.inWater)) {
+      for (let sampleIndex = 12; sampleIndex < riverSegments - 8; sampleIndex += 4) {
+        if (placeRiverRock(waterChannels[0], sampleIndex, 0)) break;
+      }
+    }
+
+    function coastalPoint(angle) {
+      const dx = Math.cos(angle);
+      const dz = Math.sin(angle);
+      let lastAboveOcean = null;
+      let dryPoint = null;
+      for (let distance = WORLD_HALF * 0.55; distance < WORLD_HALF * 1.25; distance += 0.2) {
+        const x = dx * distance;
+        const z = dz * distance;
+        const height = terrain.getSurfaceHeight(x, z);
+        if (height > OCEAN_LEVEL + 0.02) {
+          lastAboveOcean = { x, z };
+          if (height >= OCEAN_LEVEL + 0.65) dryPoint = null;
+          else dryPoint = { x, z };
+        }
+        if (height <= BASE_HEIGHT + 0.05 && lastAboveOcean) break;
+      }
+      return dryPoint || lastAboveOcean;
+    }
+
+    let shellCount = 0;
+    for (let index = 0; index < 8 && shellCount < 2; index += 1) {
+      const point = coastalPoint(index * Math.PI / 4 + 0.2);
+      if (!point || nearWater(point.x, point.z, 0.45) || waterDepthAt(point.x, point.z) > 0.05) continue;
+      if (tankSpawnPoints.some((spawn) => Math.hypot(point.x - spawn.x, point.z - spawn.z) < 2)) continue;
+      if (placed.some(([placedX, placedZ]) => Math.hypot(point.x - placedX, point.z - placedZ) < 1.2)) continue;
+      addEntity('shell', point.x, point.z, {
+        decorative: true,
+        scale: 0.85 + random() * 0.2,
+        rotation: random() * Math.PI * 2,
+      });
+      placed.push([point.x, point.z]);
+      shellCount += 1;
+    }
   }
 
   const flowerPalette = [0xf2c14e, 0xe89a9a, 0xf0e6c8, 0xb7a4d8, 0xe58b68];
@@ -56675,6 +56984,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     48,
   );
   const flowerDummy = new THREE.Object3D();
+  const flowerUp = new THREE.Vector3(0, 1, 0);
+  const flowerStemDirection = new THREE.Vector3();
+  const flowerStemBase = new THREE.Vector3();
+  const flowerStemTop = new THREE.Vector3();
   let flowerData = [];
   for (const mesh of [flowerStems, flowerPetals, flowerCenters]) {
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -56692,24 +57005,41 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     flowerData.forEach((flower, index) => {
       const height = terrain.getSurfaceHeight(flower.x, flower.z);
       const scale = waterDepthAt(flower.x, flower.z) > 0.08 ? 0 : flower.scale;
-      flowerDummy.position.set(flower.x, height + 0.18 * scale, flower.z);
-      flowerDummy.rotation.set(0, flower.rotation, 0);
-      flowerDummy.scale.set(scale, scale, scale);
+      const wilt = flower.wilt || 0;
+      const bend = wilt * 0.22 * scale;
+      const crushAngle = flower.crushAngle || 0;
+      const headX = flower.x + Math.cos(crushAngle) * bend;
+      const headZ = flower.z + Math.sin(crushAngle) * bend;
+      const headY = height + 0.38 * scale * (1 - wilt) + 0.035 * wilt;
+      flowerStemBase.set(flower.x, height + 0.02, flower.z);
+      flowerStemTop.set(headX, headY, headZ);
+      flowerStemDirection.subVectors(flowerStemTop, flowerStemBase);
+      const stemLength = Math.max(0.04, flowerStemDirection.length());
+      flowerStemDirection.normalize();
+      flowerDummy.position.copy(flowerStemBase).add(flowerStemTop).multiplyScalar(0.5);
+      flowerDummy.quaternion.setFromUnitVectors(flowerUp, flowerStemDirection);
+      flowerDummy.scale.set(scale, stemLength / 0.36, scale);
       flowerDummy.updateMatrix();
       flowerStems.setMatrixAt(index, flowerDummy.matrix);
-      flowerDummy.position.set(flower.x, height + 0.38 * scale, flower.z);
-      flowerDummy.scale.set(scale, scale * 0.7, scale);
+      flowerDummy.position.set(headX, headY, headZ);
+      flowerDummy.rotation.set(0, flower.rotation, 0);
+      flowerDummy.scale.set(scale * (1 + wilt * 0.3), scale * (0.7 * (1 - wilt) + 0.12 * wilt), scale * (1 + wilt * 0.3));
       flowerDummy.updateMatrix();
       flowerCenters.setMatrixAt(index, flowerDummy.matrix);
       for (let petalIndex = 0; petalIndex < 5; petalIndex += 1) {
         const angle = flower.rotation + petalIndex * Math.PI * 2 / 5;
+        const spread = 0.075 * scale * (1 + wilt * 0.9);
         flowerDummy.position.set(
-          flower.x + Math.cos(angle) * 0.075 * scale,
-          height + 0.38 * scale,
-          flower.z + Math.sin(angle) * 0.075 * scale,
+          headX + Math.cos(angle) * spread,
+          headY + wilt * 0.01,
+          headZ + Math.sin(angle) * spread,
         );
-        flowerDummy.rotation.set(0, angle, 0);
-        flowerDummy.scale.set(scale, scale * 0.5, scale);
+        flowerDummy.rotation.set(wilt * 1.15, angle, 0);
+        flowerDummy.scale.set(
+          scale * (1 + wilt * 0.25),
+          scale * (0.5 * (1 - wilt) + 0.08 * wilt),
+          scale * (1 + wilt * 0.25),
+        );
         flowerDummy.updateMatrix();
         flowerPetals.setMatrixAt(index * 5 + petalIndex, flowerDummy.matrix);
       }
@@ -56717,6 +57047,39 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     flowerStems.instanceMatrix.needsUpdate = true;
     flowerPetals.instanceMatrix.needsUpdate = true;
     flowerCenters.instanceMatrix.needsUpdate = true;
+  }
+
+  function crushFlowersAt(tank) {
+    if (phase === 'start' || phase === 'gameover' || tank.health <= 0 || tank.driveSpeed <= 0.04) return;
+    const heading = THREE.MathUtils.degToRad(tank.heading);
+    const crushAngle = -heading;
+    const cosine = Math.cos(heading);
+    const sine = Math.sin(heading);
+    let changed = false;
+    for (const flower of flowerData) {
+      if (flower.crushed || waterDepthAt(flower.x, flower.z) > 0.08) continue;
+      const dx = flower.x - tank.x;
+      const dz = flower.z - tank.z;
+      const localX = dx * cosine - dz * sine;
+      const localZ = dx * sine + dz * cosine;
+      if (Math.abs(localX) <= 1.2 + flower.scale * 0.08 && Math.abs(localZ) <= 0.9 + flower.scale * 0.08) {
+        flower.crushed = true;
+        flower.wilt = reducedMotion ? 1 : 0;
+        flower.crushAngle = crushAngle;
+        changed = true;
+      }
+    }
+    if (changed) updateFlowerMatrices();
+  }
+
+  function updateFlowers(dt) {
+    let changed = false;
+    for (const flower of flowerData) {
+      if (!flower.crushed || flower.wilt >= 1) continue;
+      flower.wilt = Math.min(1, flower.wilt + dt / 0.55);
+      changed = true;
+    }
+    if (changed) updateFlowerMatrices();
   }
 
   function createFlowers() {
@@ -56740,6 +57103,9 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
         z,
         scale: 0.75 + layoutRandom() * 0.55,
         rotation: layoutRandom() * Math.PI * 2,
+        crushed: false,
+        wilt: 0,
+        crushAngle: 0,
         color: new THREE.Color(flowerPalette[Math.floor(layoutRandom() * flowerPalette.length)]),
       });
     }
@@ -56959,6 +57325,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   let masterGain = null;
   let sfxGain = null;
   let noiseBuffer = null;
+  const trackVoices = new Map();
   let musicEnabled = true;
   let sfxEnabled = true;
   let musicStarted = false;
@@ -57022,6 +57389,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
 
   function pauseAudio() {
     stopMusic();
+    silenceTrackAudio();
     if (audioContext && audioContext.state === 'running' && typeof audioContext.suspend === 'function') {
       audioContext.suspend().then(updateAudioButtons).catch(updateAudioButtons);
     } else {
@@ -57192,6 +57560,87 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     connectAudio(gain, sfxGain, 0, time);
     source.start(time);
     source.stop(end + 0.02);
+  }
+
+  function setTrackParam(param, value, time, constant = 0.08) {
+    if (!param) return;
+    if (typeof param.setTargetAtTime === 'function') param.setTargetAtTime(value, time, constant);
+    else param.value = value;
+  }
+
+  function silenceTrackAudio() {
+    if (!audioContext) return;
+    const now = audioContext.currentTime;
+    for (const voice of trackVoices.values()) setTrackParam(voice.gain.gain, 0.0001, now, 0.03);
+  }
+
+  function createTrackVoice(tank) {
+    if (!audioContext || !sfxGain || !noiseBuffer) return null;
+    const oscillator = audioContext.createOscillator();
+    const rumbleFilter = audioContext.createBiquadFilter();
+    const rumbleGain = audioContext.createGain();
+    const noise = audioContext.createBufferSource();
+    const noiseFilter = audioContext.createBiquadFilter();
+    const chatterGain = audioContext.createGain();
+    const gain = audioContext.createGain();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.value = 54;
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.value = 260;
+    rumbleFilter.Q.value = 0.65;
+    rumbleGain.gain.value = 0.5;
+    noise.buffer = noiseBuffer;
+    noise.loop = true;
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.value = 780;
+    noiseFilter.Q.value = 0.8;
+    chatterGain.gain.value = 0.18;
+    gain.gain.value = 0.0001;
+    oscillator.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(gain);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(chatterGain);
+    chatterGain.connect(gain);
+    const voice = { tank, oscillator, noise, noiseFilter, gain, panner: null };
+    if (typeof audioContext.createStereoPanner === 'function') {
+      const panner = audioContext.createStereoPanner();
+      gain.connect(panner);
+      panner.connect(sfxGain);
+      voice.panner = panner;
+    } else {
+      gain.connect(sfxGain);
+    }
+    oscillator.start();
+    noise.start();
+    trackVoices.set(tank, voice);
+    return voice;
+  }
+
+  function updateTrackAudio() {
+    if (!audioContext || !sfxGain) return;
+    const now = audioContext.currentTime;
+    const canHear = phase !== 'start' && phase !== 'gameover' && sfxEnabled && audioContext.state === 'running';
+    const tanks = activeTanks();
+    if (canHear) {
+      for (const tank of tanks) {
+        if (tank.health > 0 && tank.driveSpeed > 0.04 && !trackVoices.has(tank)) createTrackVoice(tank);
+      }
+    }
+    for (const voice of trackVoices.values()) {
+      const tank = voice.tank;
+      const active = canHear && tanks.includes(tank) && tank.health > 0;
+      const speed = active ? clamp(tank.driveSpeed / 1.55, 0, 1) : 0;
+      const distance = Math.hypot(tank.x - player.x, tank.z - player.z);
+      const attenuation = tank === player ? 1 : clamp(1 - distance / 55, 0.15, 0.65);
+      setTrackParam(voice.gain.gain, Math.max(0.0001, speed * attenuation * 0.06), now, 0.07);
+      setTrackParam(voice.oscillator.frequency, 48 + speed * 24, now, 0.08);
+      setTrackParam(voice.noiseFilter.frequency, 650 + speed * 850, now, 0.08);
+      if (voice.panner) {
+        const pan = tank === player ? 0 : clamp((tank.x - player.x) / 18, -0.75, 0.75);
+        setTrackParam(voice.panner.pan, pan, now, 0.1);
+      }
+    }
   }
 
   function playSoundEffect(type) {
@@ -57534,6 +57983,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       tank.x = nextX;
       tank.z = nextZ;
       updateTankPosition(tank);
+      crushFlowersAt(tank);
       if (isPlayer) {
         rotationInput.value = String(Math.round(tank.heading));
         rotationInput.setAttribute('value', rotationInput.value);
@@ -57808,7 +58258,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function damageEntity(entity, amount, playerCaused, direct, point) {
-    if (entity.dead || amount <= 0) return;
+    if (entity.dead || entity.decorative || amount <= 0) return;
     if (playerCaused) {
       score -= CIVILIAN_PENALTY;
       civilianHits += 1;
@@ -57864,6 +58314,26 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
           entity.group.rotation.z = 0;
         }
       }
+      if (entity.type === 'sheep' || entity.type === 'cow') {
+        const parts = entity.group.userData[entity.type];
+        if (parts) {
+          const panicking = entity.panicTimer > 0;
+          const idleStride = entity.type === 'cow' ? 0.025 : 0.035;
+          const stride = Math.sin(elapsed * (panicking ? 15 : 2) + entity.x * 2) * (panicking ? 0.42 : idleStride);
+          parts.legs.forEach((leg, index) => {
+            const direction = index === 0 || index === 3 ? 1 : -1;
+            leg.rotation.z = direction * stride;
+          });
+          parts.head.rotation.z = Math.sin(elapsed * (panicking ? 13 : 1.8) + entity.x) * (panicking ? 0.09 : 0.04);
+          parts.head.rotation.y = Math.sin(elapsed * (panicking ? 10 : 0.9) + entity.x) * (panicking ? 0.12 : 0.08);
+          parts.tail.rotation.y = Math.sin(elapsed * (panicking ? 10 : 2) + entity.x) * 0.18;
+        }
+      }
+      if (entity.type === 'tree' && entity.group.userData.tree) {
+        const crown = entity.group.userData.tree.crown;
+        crown.rotation.z = Math.sin(elapsed * 0.8 + entity.x) * 0.015;
+        crown.rotation.x = Math.sin(elapsed * 0.65 + entity.z) * 0.01;
+      }
       entity.group.position.set(entity.x, terrain.getSurfaceHeight(entity.x, entity.z), entity.z);
     }
   }
@@ -57882,9 +58352,13 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       const dx = -Math.sin(angle) * radiusX;
       const dz = Math.cos(angle) * radiusZ;
       bird.group.rotation.y = Math.atan2(-dz, dx);
-      const flap = Math.sin(elapsed * 9 + bird.phase) * 0.48;
+      bird.group.rotation.x = Math.sin(angle) * 0.08;
+      const flap = Math.sin(elapsed * 8.5 + bird.phase) * 0.52 + Math.sin(elapsed * 3.2 + bird.phase) * 0.1;
       bird.leftWing.rotation.x = flap;
       bird.rightWing.rotation.x = -flap;
+      bird.body.position.y = Math.sin(elapsed * 2.4 + bird.phase) * 0.025;
+      bird.head.rotation.y = Math.sin(elapsed * 1.3 + bird.phase) * 0.08;
+      bird.tail.rotation.y = Math.sin(elapsed * 2 + bird.phase) * 0.12;
     }
   }
 
@@ -57981,6 +58455,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   function finishGame() {
     phase = 'gameover';
     stopMusic();
+    silenceTrackAudio();
     clearProjectiles();
     charging = false;
     driveTarget = null;
@@ -58053,7 +58528,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
     }
     for (const entity of entities) {
-      if (entity.dead) continue;
+      if (entity.dead || entity.decorative) continue;
       const center = entity.group.position.clone().add(new THREE.Vector3(0, entity.centerHeight, 0));
       const distance = center.distanceTo(point);
       let damage = 0;
@@ -58108,7 +58583,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
       let entityHit = null;
       for (const entity of entities) {
-        if (entity.dead) continue;
+        if (entity.dead || entity.decorative) continue;
         const center = entity.group.position.clone().add(new THREE.Vector3(0, entity.centerHeight, 0));
         const hit = segmentSphereHit(previous, next.position, center, entity.radius);
         if (hit) {
@@ -58652,6 +59127,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
   }
 
   function resetMatch(showStart = true) {
+    silenceTrackAudio();
     clearProjectiles();
     clearEffects();
     clearDrivingSmoke();
@@ -58891,6 +59367,17 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       assert(entities.some((entity) => entity.animal), 'Expected animals');
     });
 
+    test('River boulders and coastal shells are placed', () => {
+      const riverRock = entities.find((entity) => entity.type === 'rock' && entity.inWater);
+      assert(riverRock, 'Expected a boulder in a water channel');
+      assert(nearWater(riverRock.x, riverRock.z, 0), 'Expected the river boulder to be in a channel');
+      const shells = entities.filter((entity) => entity.type === 'shell');
+      assert(shells.length > 0, 'Expected a coastal shell');
+      assert(shells.every((shell) => shell.decorative), 'Expected shells to be decorative');
+      assert(shells.every((shell) => terrain.getSurfaceHeight(shell.x, shell.z) > OCEAN_LEVEL), 'Expected shells to be above the ocean surface');
+      assert(shells.every((shell) => Math.hypot(shell.x / (WORLD_HALF * 0.82), shell.z / (WORLD_HALF * 0.78)) > 0.72), 'Expected shells to be near the coast');
+    });
+
     test('Flammable entities burn and leave rubble', () => {
       const testEntity = addEntity('tree', 0, 0);
       try {
@@ -59010,7 +59497,40 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       assert(flowerPetals.count === flowerData.length * 5, 'Expected instanced flower petals');
     });
 
-    test('River and lake outlet water never rise', () => {
+    test('Flowers wilt and flatten after tank contact', () => {
+      const flower = flowerData.find((item) => !item.crushed && waterDepthAt(item.x, item.z) <= 0.08);
+      assert(flower, 'Expected an uncrushed flower on dry land');
+      const oldPhase = phase;
+      const oldFlowers = flowerData.map((item) => ({ crushed: item.crushed, wilt: item.wilt, crushAngle: item.crushAngle }));
+      try {
+        phase = 'aim';
+        crushFlowersAt({ x: flower.x, z: flower.z, heading: 0, driveSpeed: 1, health: 100 });
+        assert(flower.crushed, 'Expected tank contact to crush the flower');
+        if (reducedMotion) {
+          closeEnough(flower.wilt, 1);
+        } else {
+          closeEnough(flower.wilt, 0);
+          updateFlowers(0.2);
+          assert(flower.wilt > 0 && flower.wilt < 1, 'Expected the flower to wilt over time');
+          updateFlowers(1);
+          closeEnough(flower.wilt, 1);
+        }
+        const matrix = new THREE.Matrix4();
+        flowerStems.getMatrixAt(flowerData.indexOf(flower), matrix);
+        const stemPosition = new THREE.Vector3().setFromMatrixPosition(matrix);
+        assert(stemPosition.y < terrain.getSurfaceHeight(flower.x, flower.z) + 0.2, 'Expected the crushed stem to lie near the ground');
+      } finally {
+        phase = oldPhase;
+        flowerData.forEach((item, index) => {
+          item.crushed = oldFlowers[index].crushed;
+          item.wilt = oldFlowers[index].wilt;
+          item.crushAngle = oldFlowers[index].crushAngle;
+        });
+        updateFlowerMatrices();
+      }
+    });
+
+    test('River and lake outlet flow downhill across the team axis', () => {
       assert(riverLevels.length === riverSegments + 1, 'Expected river water levels');
       assert(lakeOutletLevels.length === riverSegments + 1, 'Expected lake outlet water levels');
       for (let index = 1; index < riverLevels.length; index += 1) {
@@ -59021,6 +59541,10 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       assert(lakeOutletLevels[0] > lakeOutletLevels[lakeOutletLevels.length - 1], 'Expected a lake outlet');
       closeEnough(riverLevels[riverLevels.length - 1], BASE_HEIGHT + 0.15);
       closeEnough(lakeOutletLevels[lakeOutletLevels.length - 1], BASE_HEIGHT + 0.15);
+      const riverFlow = riverSamples[riverSamples.length - 1].clone().sub(riverSamples[0]).setY(0).normalize();
+      const lakeFlow = lakeOutletSamples[lakeOutletSamples.length - 1].clone().sub(lakeOutletSamples[0]).setY(0).normalize();
+      assert(Math.abs(riverFlow.x) < Math.abs(riverFlow.z), 'Expected the river to flow across the team axis');
+      assert(Math.abs(lakeFlow.x) < Math.abs(lakeFlow.z), 'Expected the lake outlet to flow across the team axis');
     });
 
     test('Water flows downhill into depressions', () => {
@@ -59181,6 +59705,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
       }
       updateReloadDisplay();
       updateDriving(Math.min(realDt, 0.5));
+      updateTrackAudio();
       updateDrivingSmoke(Math.min(realDt, 0.2));
       updateEnemyAI(Math.min(realDt, 0.2));
       updateProjectiles(Math.min(frameDt, 0.5));
@@ -59194,6 +59719,7 @@ const THREE = { ACESFilmicToneMapping, AddEquation, AddOperation, AdditiveAnimat
     } else {
       trajectory.visible = false;
     }
+    updateFlowers(Math.min(realDt, 0.2));
     updateTimeDisplay();
     updateBirds();
     oceanUniforms.uTime.value = reducedMotion ? 0 : elapsed;
